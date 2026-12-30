@@ -2,11 +2,11 @@ package com.cosmic.dailydiary.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -32,20 +32,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.DiaryEntry
-import com.cosmic.dailydiary.ui.theme.CosmicCardElevated
-import com.cosmic.dailydiary.ui.theme.CosmicCardSurface
-import com.cosmic.dailydiary.ui.theme.CosmicDeepNavy
-import com.cosmic.dailydiary.ui.theme.CosmicGold
-import com.cosmic.dailydiary.ui.theme.CosmicOutline
-import com.cosmic.dailydiary.ui.theme.CosmicTextPrimary
-import com.cosmic.dailydiary.ui.theme.CosmicTextSecondary
+import com.cosmic.dailydiary.data.Mood
+import com.cosmic.dailydiary.ui.components.EntryCard
+import com.cosmic.dailydiary.ui.theme.AmoledBackground
+import com.cosmic.dailydiary.ui.theme.CardElevated
+import com.cosmic.dailydiary.ui.theme.CardSurface
+import com.cosmic.dailydiary.ui.theme.LocalAccentColor
+import com.cosmic.dailydiary.ui.theme.SubtleBorder
+import com.cosmic.dailydiary.ui.theme.TextMuted
+import com.cosmic.dailydiary.ui.theme.TextPrimary
+import com.cosmic.dailydiary.ui.theme.TextSecondary
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -55,32 +61,50 @@ import java.util.Locale
 @Composable
 fun CalendarScreen(
     displayedMonth: YearMonth,
+    selectedDate: LocalDate?,
     entries: List<DiaryEntry>,
+    activities: List<ActivityEntity>,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    onSelectDate: (LocalDate?) -> Unit,
+    onEditEntry: (DiaryEntry) -> Unit,
     onDeleteEntry: (DiaryEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val entriesByDate = entries.associateBy { it.date }
+    val accent = LocalAccentColor.current
+    val activityMap = remember(activities) { activities.associateBy { it.key } }
+    val entriesByDate = remember(entries) { entries.groupBy { it.date } }
+    val filteredEntries = remember(entries, selectedDate) {
+        if (selectedDate == null) entries else entries.filter { it.date == selectedDate.toString() }
+    }
     val monthLabel = "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${displayedMonth.year}"
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .background(AmoledBackground),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Text(
-                text = "Mood Calendar",
-                style = MaterialTheme.typography.headlineMedium
-            )
+            Column {
+                Text(
+                    text = "TIMELINE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent
+                )
+                Text(
+                    text = "Mood Calendar",
+                    style = MaterialTheme.typography.displaySmall
+                )
+            }
         }
 
         item {
             Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = CosmicCardSurface),
-                border = BorderStroke(1.dp, CosmicOutline)
+                shape = RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(containerColor = CardSurface),
+                border = BorderStroke(1.dp, SubtleBorder)
             ) {
                 Column(
                     modifier = Modifier
@@ -97,7 +121,7 @@ fun CalendarScreen(
                             Icon(
                                 imageVector = Icons.Rounded.ChevronLeft,
                                 contentDescription = "Previous month",
-                                tint = CosmicGold
+                                tint = accent
                             )
                         }
                         Text(
@@ -108,17 +132,17 @@ fun CalendarScreen(
                             Icon(
                                 imageVector = Icons.Rounded.ChevronRight,
                                 contentDescription = "Next month",
-                                tint = CosmicGold
+                                tint = accent
                             )
                         }
                     }
 
-                    // Weekday headers
                     Row(modifier = Modifier.fillMaxWidth()) {
                         listOf("M", "T", "W", "T", "F", "S", "S").forEach { day ->
                             Text(
                                 text = day,
                                 style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f)
                             )
@@ -126,7 +150,7 @@ fun CalendarScreen(
                     }
 
                     val firstDay = displayedMonth.atDay(1)
-                    val leadingEmpty = firstDay.dayOfWeek.value - 1 // Monday = 0
+                    val leadingEmpty = firstDay.dayOfWeek.value - 1
                     val daysInMonth = displayedMonth.lengthOfMonth()
                     val totalCells = leadingEmpty + daysInMonth
                     val rows = (totalCells + 6) / 7
@@ -143,25 +167,62 @@ fun CalendarScreen(
                                     val dayNumber = cellIndex - leadingEmpty + 1
                                     if (dayNumber in 1..daysInMonth) {
                                         val date = displayedMonth.atDay(dayNumber)
-                                        val entry = entriesByDate[date.toString()]
-                                        val bgColor = entry?.mood?.color ?: CosmicCardElevated
-                                        val textColor = if (entry != null) CosmicDeepNavy else CosmicTextSecondary
+                                        val dayEntries = entriesByDate[date.toString()].orEmpty()
+                                        val avgMood = if (dayEntries.isNotEmpty()) {
+                                            Mood.fromAverage(dayEntries.map { it.moodLevel }.average())
+                                        } else null
                                         val isToday = date == today
+                                        val isSelected = date == selectedDate
 
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .aspectRatio(1f)
-                                                .clip(CircleShape)
-                                                .background(bgColor),
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(avgMood?.color ?: CardElevated)
+                                                .border(
+                                                    width = if (isSelected) 2.5.dp else if (isToday && avgMood == null) 1.5.dp else 0.dp,
+                                                    color = when {
+                                                        isSelected -> TextPrimary
+                                                        isToday && avgMood == null -> accent
+                                                        else -> CardElevated
+                                                    },
+                                                    shape = RoundedCornerShape(14.dp)
+                                                )
+                                                .clickable { onSelectDate(date) },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(
-                                                text = dayNumber.toString(),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = if (entry != null || isToday) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (entry == null && isToday) CosmicGold else textColor
-                                            )
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = dayNumber.toString(),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (avgMood != null || isToday || isSelected) {
+                                                        FontWeight.Bold
+                                                    } else FontWeight.Normal,
+                                                    color = when {
+                                                        avgMood != null -> AmoledBackground
+                                                        isToday -> accent
+                                                        else -> TextSecondary
+                                                    }
+                                                )
+                                                if (dayEntries.size > 1) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(top = 1.dp)
+                                                            .clip(CircleShape)
+                                                            .background(AmoledBackground.copy(alpha = 0.72f))
+                                                            .padding(horizontal = 4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "${dayEntries.size}",
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = TextPrimary,
+                                                            lineHeight = 10.sp
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     } else {
                                         Spacer(modifier = Modifier.weight(1f))
@@ -170,28 +231,94 @@ fun CalendarScreen(
                             }
                         }
                     }
+
+                    // Compact mood legend
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Mood.entries.forEach { mood ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(mood.color)
+                                )
+                                Text(
+                                    text = mood.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextMuted
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
         item {
-            Text(
-                text = "Recent Entries (${entries.size})",
-                style = MaterialTheme.typography.titleLarge
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (selectedDate != null) {
+                        selectedDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy")) + " (${filteredEntries.size})"
+                    } else {
+                        "All Entries (${filteredEntries.size})"
+                    },
+                    style = MaterialTheme.typography.titleLarge
+                )
+                if (selectedDate != null) {
+                    Surface(
+                        color = CardElevated,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.clickable { onSelectDate(null) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear filter",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Show all",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        if (entries.isEmpty()) {
+        if (filteredEntries.isEmpty()) {
             item {
                 Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = CosmicCardSurface),
-                    border = BorderStroke(1.dp, CosmicOutline)
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardSurface),
+                    border = BorderStroke(1.dp, SubtleBorder)
                 ) {
                     Text(
-                        text = "No entries yet. Head over to Today and log your first cosmic moment!",
+                        text = if (selectedDate != null) {
+                            "No moments logged on this day yet."
+                        } else {
+                            "No entries yet. Head over to Today and capture your first cosmic moment!"
+                        },
                         style = MaterialTheme.typography.bodyLarge,
-                        color = CosmicTextSecondary,
+                        color = TextSecondary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -200,121 +327,17 @@ fun CalendarScreen(
                 }
             }
         } else {
-            items(entries, key = { it.id }) { entry ->
-                EntryCard(entry = entry, onDelete = { onDeleteEntry(entry) })
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EntryCard(
-    entry: DiaryEntry,
-    onDelete: () -> Unit
-) {
-    val mood = entry.mood
-    val displayDate = runCatching {
-        LocalDate.parse(entry.date).format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
-    }.getOrDefault(entry.date)
-
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = CosmicCardSurface),
-        border = BorderStroke(1.dp, mood.color.copy(alpha = 0.45f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(mood.color),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = mood.icon,
-                            contentDescription = mood.label,
-                            tint = CosmicDeepNavy,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "${mood.label} • ${mood.cosmicTag}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = mood.color
-                        )
-                        Text(
-                            text = displayDate,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Delete entry",
-                        tint = CosmicTextSecondary
-                    )
-                }
-            }
-
-            if (entry.activities.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    entry.activities.forEach { activity ->
-                        Surface(
-                            color = CosmicCardElevated,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = activity.icon,
-                                    contentDescription = null,
-                                    tint = CosmicTextSecondary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = activity.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = CosmicTextPrimary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (entry.note.isNotBlank()) {
-                Text(
-                    text = entry.note,
-                    style = MaterialTheme.typography.bodyLarge
+            items(filteredEntries, key = { it.id }) { entry ->
+                EntryCard(
+                    entry = entry,
+                    activityMap = activityMap,
+                    onEdit = onEditEntry,
+                    onDelete = onDeleteEntry,
+                    showDate = true
                 )
             }
         }
+
+        item { Spacer(modifier = Modifier.height(14.dp)) }
     }
 }

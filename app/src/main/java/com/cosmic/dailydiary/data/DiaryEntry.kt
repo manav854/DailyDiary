@@ -7,11 +7,11 @@ import androidx.room.PrimaryKey
 data class DiaryEntry(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0L,
-    /** ISO-8601 date string (yyyy-MM-dd), one primary entry per day supported via upsert/replace */
+    /** ISO-8601 date string (yyyy-MM-dd); multiple entries per day allowed */
     val date: String,
     /** 1 = Awful, 2 = Bad, 3 = Meh, 4 = Good, 5 = Rad */
     val moodLevel: Int,
-    /** Comma-separated ActivityType names */
+    /** Comma-separated ActivityEntity keys (compatible with v1 enum names) */
     val activitiesCsv: String,
     val prompt: String,
     val note: String,
@@ -20,11 +20,12 @@ data class DiaryEntry(
     val mood: Mood
         get() = Mood.fromLevel(moodLevel)
 
-    val activities: List<ActivityType>
+    val activityKeys: List<String>
         get() = if (activitiesCsv.isBlank()) {
             emptyList()
         } else {
             activitiesCsv.split(",")
-                .mapNotNull { name -> runCatching { ActivityType.valueOf(name.trim()) }.getOrNull() }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
         }
 }
