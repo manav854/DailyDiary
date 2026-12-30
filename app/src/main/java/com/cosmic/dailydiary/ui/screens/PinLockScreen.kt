@@ -1,5 +1,6 @@
 package com.cosmic.dailydiary.ui.screens
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -18,9 +19,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,14 +38,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
-import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
+import com.cosmic.dailydiary.ui.theme.readableColor
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -54,19 +60,25 @@ fun PinLockScreen(
     onUnlocked: () -> Unit,
     onCancel: (() -> Unit)? = null
 ) {
+    val view = LocalView.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
+    val errorColor = Mood.AWFUL.readableColor(palette.isDark)
     val scope = rememberCoroutineScope()
     var pin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var unlockedTriggered by remember { mutableStateOf(false) }
     val shakeX = remember { Animatable(0f) }
 
     fun handleDigit(digit: String) {
-        if (pin.length >= 4) return
+        if (unlockedTriggered || pin.length >= 4) return
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         errorText = null
-        pin += digit
-        if (pin.length == 4) {
-            if (onVerify(pin)) {
+        val nextPin = pin + digit
+        pin = nextPin
+        if (nextPin.length == 4) {
+            if (onVerify(nextPin)) {
+                unlockedTriggered = true
                 pin = ""
                 onUnlocked()
             } else {
@@ -92,7 +104,8 @@ fun PinLockScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 32.dp, vertical = 48.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -100,10 +113,10 @@ fun PinLockScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 Box(
                     modifier = Modifier
-                        .size(68.dp)
+                        .size(64.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
@@ -117,20 +130,22 @@ fun PinLockScreen(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = null,
                         tint = accent,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineMedium,
-                    color = palette.textPrimary
+                    color = palette.textPrimary,
+                    textAlign = TextAlign.Center
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textSecondary
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // PIN dots
                 Row(
@@ -147,7 +162,7 @@ fun PinLockScreen(
                                 .border(
                                     width = 1.5.dp,
                                     color = when {
-                                        errorText != null -> MoodAwfulCrimson
+                                        errorText != null -> errorColor
                                         filled -> accent
                                         else -> palette.glassBorderTop
                                     },
@@ -160,13 +175,16 @@ fun PinLockScreen(
                 Text(
                     text = errorText ?: " ",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MoodAwfulCrimson
+                    color = errorColor,
+                    textAlign = TextAlign.Center
                 )
             }
 
+            Spacer(modifier = Modifier.height(20.dp))
+
             // Frosted Glass Numeric Keypad
             Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val rows = listOf(
@@ -179,14 +197,14 @@ fun PinLockScreen(
                     listOf(palette.glassBorderTop, palette.glassBorderBottom)
                 )
                 rows.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         row.forEach { key ->
                             when (key) {
                                 "" -> {
                                     if (onCancel != null) {
                                         Box(
                                             modifier = Modifier
-                                                .size(72.dp)
+                                                .size(68.dp)
                                                 .clip(CircleShape)
                                                 .clickable { onCancel() },
                                             contentAlignment = Alignment.Center
@@ -198,23 +216,26 @@ fun PinLockScreen(
                                             )
                                         }
                                     } else {
-                                        Spacer(modifier = Modifier.size(72.dp))
+                                        Spacer(modifier = Modifier.size(68.dp))
                                     }
                                 }
                                 "DEL" -> {
                                     Box(
                                         modifier = Modifier
-                                            .size(72.dp)
+                                            .size(68.dp)
                                             .clip(CircleShape)
                                             .background(palette.glassFillTop)
                                             .border(1.dp, keyBorder, CircleShape)
                                             .clickable {
-                                                if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                                                if (!unlockedTriggered && pin.isNotEmpty()) {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    pin = pin.dropLast(1)
+                                                }
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Backspace,
+                                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
                                             contentDescription = "Delete digit",
                                             tint = palette.textSecondary
                                         )
@@ -223,7 +244,7 @@ fun PinLockScreen(
                                 else -> {
                                     Box(
                                         modifier = Modifier
-                                            .size(72.dp)
+                                            .size(68.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 Brush.verticalGradient(

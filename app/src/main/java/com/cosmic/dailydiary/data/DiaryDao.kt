@@ -18,6 +18,9 @@ interface DiaryDao {
     @Query("SELECT * FROM diary_entries WHERE date = :date ORDER BY createdAt DESC")
     suspend fun getEntriesByDate(date: String): List<DiaryEntry>
 
+    @Query("SELECT * FROM diary_entries WHERE id = :id LIMIT 1")
+    suspend fun getEntryById(id: Long): DiaryEntry?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEntry(entry: DiaryEntry): Long
 

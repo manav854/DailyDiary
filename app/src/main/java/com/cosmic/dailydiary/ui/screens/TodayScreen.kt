@@ -1,6 +1,7 @@
 package com.cosmic.dailydiary.ui.screens
 
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -55,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +72,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cosmic.dailydiary.data.ActivityCategory
@@ -87,10 +91,12 @@ import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.StreakFlamePill
 import com.cosmic.dailydiary.ui.components.ThemeSwitcherPill
+import com.cosmic.dailydiary.ui.components.rememberCurrentDate
+import com.cosmic.dailydiary.ui.components.rememberCurrentHour
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
-import java.time.LocalDate
-import java.time.LocalTime
+import com.cosmic.dailydiary.ui.theme.MoodOnColor
+import com.cosmic.dailydiary.ui.theme.readableColor
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -114,13 +120,14 @@ fun TodayScreen(
     onEditEntry: (DiaryEntry) -> Unit,
     onDeleteEntry: (DiaryEntry) -> Unit,
     onCancelEdit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomContentPadding: Dp = 116.dp
 ) {
     val view = LocalView.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
     val scrollState = rememberScrollState()
-    val dateFormatter = DateTimeFormatter.ofPattern("EEEE · MMM d")
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE · MMM d") }
     var showAddActivityDialog by remember { mutableStateOf(false) }
     var shuffleRotationTarget by remember { mutableFloatStateOf(0f) }
     val shuffleRotation by animateFloatAsState(
@@ -136,12 +143,22 @@ fun TodayScreen(
         }
     }
 
-    val greeting = remember {
-        when (LocalTime.now().hour) {
-            in 5..11 -> "Good morning"
-            in 12..16 -> "Good afternoon"
-            in 17..21 -> "Good evening"
-            else -> "Late night log"
+    val currentDate = rememberCurrentDate()
+    val currentHour = rememberCurrentHour()
+    val greeting = when (currentHour) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        in 17..21 -> "Good evening"
+        else -> "Late night log"
+    }
+
+    BackHandler(enabled = state.editingEntryId != null) {
+        onCancelEdit()
+    }
+
+    LaunchedEffect(state.editingEntryId) {
+        if (state.editingEntryId != null) {
+            scrollState.animateScrollTo(0)
         }
     }
 
@@ -151,7 +168,7 @@ fun TodayScreen(
             .verticalScroll(scrollState)
             .statusBarsPadding()
             .imePadding()
-            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 116.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // Expressive Editorial Hero Header + Quick Theme Switcher Pill
@@ -165,7 +182,12 @@ fun TodayScreen(
                     text = state.date.format(dateFormatter).uppercase(),
                     style = MaterialTheme.typography.labelMedium,
                     color = accent,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
                 ThemeSwitcherPill(
                     themeStyle = themeStyle,
@@ -176,7 +198,7 @@ fun TodayScreen(
             Text(
                 text = if (state.editingEntryId != null) {
                     "Edit this moment"
-                } else if (state.date == LocalDate.now()) {
+                } else if (state.date == currentDate) {
                     greeting
                 } else {
                     "Log a moment"
@@ -223,7 +245,12 @@ fun TodayScreen(
                         text = "Editing entry from ${DiaryViewModel.formatTimestamp(state.createdAt)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = accent,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 4.dp)
                     )
                     TextButton(onClick = onCancelEdit) {
                         Icon(
@@ -243,14 +270,18 @@ fun TodayScreen(
         GlassCard(
             shape = RoundedCornerShape(28.dp),
             accentTint = state.selectedMood?.color ?: accent,
-            contentPadding = 18.dp
+            contentPadding = 16.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = "How are you feeling?",
                         style = MaterialTheme.typography.titleLarge,
@@ -260,7 +291,7 @@ fun TodayScreen(
                         text = state.selectedMood?.let { "Vibe: ${it.cosmicTag}" }
                             ?: "Tap an orb to shift the aura",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = state.selectedMood?.color ?: palette.textMuted
+                        color = state.selectedMood?.readableColor(palette.isDark) ?: palette.textMuted
                     )
                 }
                 state.selectedMood?.let { selected ->
@@ -268,8 +299,10 @@ fun TodayScreen(
                         Text(
                             text = selected.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = selected.color,
+                            color = selected.readableColor(palette.isDark),
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                         )
                     }
@@ -280,12 +313,13 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Mood.entries.forEach { mood ->
                     val isSelected = state.selectedMood == mood
+                    val moodFg = mood.readableColor(palette.isDark)
                     val scale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.16f else 0.94f,
+                        targetValue = if (isSelected) 1.10f else 0.94f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMediumLow
@@ -300,7 +334,7 @@ fun TodayScreen(
                         label = "moodOrbBg_${mood.name}"
                     )
                     val iconTint by animateColorAsState(
-                        targetValue = if (isSelected) Color(0xFF121218) else mood.color,
+                        targetValue = if (isSelected) MoodOnColor else moodFg,
                         animationSpec = tween(240),
                         label = "moodOrbIcon_${mood.name}"
                     )
@@ -308,21 +342,22 @@ fun TodayScreen(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .weight(1f)
                             .scale(scale)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                 onSelectMood(mood)
                             }
-                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                            .padding(vertical = 4.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(56.dp)
+                                .size(48.dp)
                                 .then(
                                     if (isSelected) {
                                         Modifier.shadow(
-                                            elevation = 14.dp,
+                                            elevation = 12.dp,
                                             shape = CircleShape,
                                             ambientColor = mood.color,
                                             spotColor = mood.color
@@ -357,15 +392,18 @@ fun TodayScreen(
                                 imageVector = mood.icon,
                                 contentDescription = mood.label,
                                 tint = iconTint,
-                                modifier = Modifier.size(31.dp)
+                                modifier = Modifier.size(28.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = mood.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isSelected) mood.color else palette.textSecondary,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            color = if (isSelected) moodFg else palette.textSecondary,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -419,7 +457,12 @@ fun TodayScreen(
                     Text(
                         text = "DAILY SPARK",
                         style = MaterialTheme.typography.labelMedium,
-                        color = accent
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
                     )
                     GlassPillSurface(
                         onClick = {
@@ -445,7 +488,9 @@ fun TodayScreen(
                                 text = "Shuffle",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -504,7 +549,11 @@ fun TodayScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = "What filled your day?",
                         style = MaterialTheme.typography.titleLarge,
@@ -538,7 +587,9 @@ fun TodayScreen(
                         Text(
                             text = "Custom",
                             style = MaterialTheme.typography.labelMedium,
-                            color = accent
+                            color = accent,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -566,7 +617,9 @@ fun TodayScreen(
                                 label = {
                                     Text(
                                         text = "${activity.emoji} ${activity.label}",
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -625,10 +678,19 @@ fun TodayScreen(
             enter = fadeIn(),
             exit = fadeOut()
         ) {
+            val message = state.savedBannerMessage.orEmpty()
+            val isErrorBanner = message.contains("failed", ignoreCase = true) ||
+                message.contains("no longer exists", ignoreCase = true)
+            val bannerAccent = if (isErrorBanner) Mood.AWFUL.readableColor(palette.isDark) else palette.statusGreen
+            val bannerBg = if (isErrorBanner) {
+                Mood.AWFUL.color.copy(alpha = if (palette.isDark) 0.16f else 0.10f)
+            } else {
+                palette.statusGreenContainer
+            }
             Surface(
-                color = palette.statusGreenContainer,
+                color = bannerBg,
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, palette.statusGreen.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -637,12 +699,12 @@ fun TodayScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
+                        imageVector = if (isErrorBanner) Icons.Rounded.Close else Icons.Rounded.CheckCircle,
                         contentDescription = null,
-                        tint = palette.statusGreen
+                        tint = bannerAccent
                     )
                     Text(
-                        text = state.savedBannerMessage.orEmpty(),
+                        text = message,
                         style = MaterialTheme.typography.titleMedium,
                         color = palette.textPrimary
                     )
@@ -660,13 +722,20 @@ fun TodayScreen(
                 Text(
                     text = "Today's Moments",
                     style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
                 GlassPillSurface(accentTint = accent) {
                     Text(
                         text = "${todayEntries.size} logged",
                         style = MaterialTheme.typography.labelMedium,
                         color = accent,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }

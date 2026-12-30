@@ -3,6 +3,10 @@ package com.cosmic.dailydiary.data
 import android.content.Context
 import android.content.SharedPreferences
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Locale
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 enum class AppThemeStyle(val shortLabel: String, val displayName: String, val subtitle: String) {
     WARM_CREAM("Cream", "Warm Cream Minimal", "Warm paper #FBF8F1 · Terracotta & sage"),
@@ -17,7 +21,7 @@ enum class AppThemeStyle(val shortLabel: String, val displayName: String, val su
 
     companion object {
         fun fromName(name: String?): AppThemeStyle =
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MATERIAL_YOU
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: MATERIAL_YOU
     }
 }
 
@@ -28,7 +32,7 @@ enum class ThemeMode(val label: String) {
 
     companion object {
         fun fromName(name: String?): ThemeMode =
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: SYSTEM
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: SYSTEM
     }
 }
 
@@ -50,23 +54,27 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_AUTO_BACKUP_ENABLED, value).apply()
 
     var lastBackupTimestamp: Long
-        get() = prefs.getLong(KEY_LAST_BACKUP_TS, 0L)
-        set(value) = prefs.edit().putLong(KEY_LAST_BACKUP_TS, value).apply()
+        get() = prefs.getLong(KEY_LAST_BACKUP_TS, 0L).coerceAtLeast(0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_BACKUP_TS, value.coerceAtLeast(0L)).apply()
 
     var lastBackupEntryCount: Int
-        get() = prefs.getInt(KEY_LAST_BACKUP_COUNT, 0)
-        set(value) = prefs.edit().putInt(KEY_LAST_BACKUP_COUNT, value).apply()
+        get() = prefs.getInt(KEY_LAST_BACKUP_COUNT, 0).coerceAtLeast(0)
+        set(value) = prefs.edit().putInt(KEY_LAST_BACKUP_COUNT, value.coerceAtLeast(0)).apply()
+
+    var defaultActivitiesSeeded: Boolean
+        get() = prefs.getBoolean(KEY_DEFAULT_ACTIVITIES_SEEDED, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEFAULT_ACTIVITIES_SEEDED, value).apply()
 
     var reminderEnabled: Boolean
         get() = prefs.getBoolean(KEY_REMINDER_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_REMINDER_ENABLED, value).apply()
 
     var reminderHour: Int
-        get() = prefs.getInt(KEY_REMINDER_HOUR, 21)
+        get() = prefs.getInt(KEY_REMINDER_HOUR, 21).coerceIn(0, 23)
         set(value) = prefs.edit().putInt(KEY_REMINDER_HOUR, value.coerceIn(0, 23)).apply()
 
     var reminderMinute: Int
-        get() = prefs.getInt(KEY_REMINDER_MINUTE, 0)
+        get() = prefs.getInt(KEY_REMINDER_MINUTE, 0).coerceIn(0, 59)
         set(value) = prefs.edit().putInt(KEY_REMINDER_MINUTE, value.coerceIn(0, 59)).apply()
 
     var pinEnabled: Boolean
@@ -74,8 +82,12 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_PIN_ENABLED, value).apply()
 
     fun setPin(pin: String) {
+        require(pin.length == 4 && pin.all(Char::isDigit)) { "PIN must be exactly 4 digits" }
+        val salt = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
+        val hashHex = pbkdf2Hex(pin, salt, PBKDF2_ITERATIONS)
+        val encoded = "$PIN_HASH_V2_PREFIX${salt.toHex()}:$PBKDF2_ITERATIONS:$hashHex"
         prefs.edit()
-            .putString(KEY_PIN_HASH, sha256(pin))
+            .putString(KEY_PIN_HASH, encoded)
             .putBoolean(KEY_PIN_ENABLED, true)
             .apply()
     }
@@ -87,17 +99,59 @@ class PreferencesManager(context: Context) {
             .apply()
     }
 
-    fun hasPin(): Boolean = !prefs.getString(KEY_PIN_HASH, null).isNullOrEmpty()
+    fun hasPin(): Boolean = !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
 
     fun verifyPin(pin: String): Boolean {
-        val stored = prefs.getString(KEY_PIN_HASH, null) ?: return false
-        return stored == sha256(pin)
+        if (pin.isEmpty()) return false
+        val stored = prefs.getString(KEY_PIN_HASH, null)?.takeIf { it.isNotBlank() } ?: return false
+        val candidate = if (stored.startsWith(PIN_HASH_V2_PREFIX)) {
+            val parts = stored.split(":")
+            if (parts.size != 4) return false
+            val salt = hexToBytes(parts[1]) ?: return false
+            val iterations = parts[2].toIntOrNull()?.takeIf { it in 1_000..100_000 } ?: return false
+            val expectedHex = parts[3].lowercase(Locale.ROOT)
+            val actualHex = runCatching { pbkdf2Hex(pin, salt, iterations) }.getOrNull() ?: return false
+            return MessageDigest.isEqual(
+                expectedHex.toByteArray(Charsets.UTF_8),
+                actualHex.toByteArray(Charsets.UTF_8)
+            )
+        } else {
+            legacySha256(pin)
+        }
+        return MessageDigest.isEqual(
+            stored.lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8),
+            candidate.toByteArray(Charsets.UTF_8)
+        )
     }
 
-    private fun sha256(input: String): String {
+    private fun pbkdf2Hex(pin: String, salt: ByteArray, iterations: Int): String {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, PBKDF2_KEY_LENGTH_BITS)
+        return try {
+            val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            bytes.toHex()
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    private fun legacySha256(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest("cosmic_diary::$input".toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+        return digest.toHex()
+    }
+
+    private fun ByteArray.toHex(): String =
+        joinToString("") { String.format(Locale.ROOT, "%02x", it) }
+
+    private fun hexToBytes(hex: String): ByteArray? {
+        if (hex.isEmpty() || hex.length % 2 != 0) return null
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            val hi = hex[i * 2].digitToIntOrNull(16) ?: return null
+            val lo = hex[i * 2 + 1].digitToIntOrNull(16) ?: return null
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
     }
 
     companion object {
@@ -107,10 +161,16 @@ class PreferencesManager(context: Context) {
         private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val KEY_LAST_BACKUP_TS = "last_backup_timestamp"
         private const val KEY_LAST_BACKUP_COUNT = "last_backup_entry_count"
+        private const val KEY_DEFAULT_ACTIVITIES_SEEDED = "default_activities_seeded"
         private const val KEY_REMINDER_ENABLED = "reminder_enabled"
         private const val KEY_REMINDER_HOUR = "reminder_hour"
         private const val KEY_REMINDER_MINUTE = "reminder_minute"
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN_HASH = "pin_hash"
+        private const val PIN_HASH_V2_PREFIX = "v2:"
+        private const val PBKDF2_ITERATIONS = 10_000
+        private const val PBKDF2_KEY_LENGTH_BITS = 256
+        private const val SALT_BYTES = 16
+        private val secureRandom = SecureRandom()
     }
 }

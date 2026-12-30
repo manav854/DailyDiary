@@ -1,0 +1,217 @@
+package com.cosmic.dailydiary.data
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BackupManagerTest {
+
+    @Test
+    fun exportAndImportRoundTrip_preservesEntriesActivitiesAndExportedAt() {
+        val activities = listOf(
+            ActivityEntity(
+                key = "SLEEP",
+                label = "Sleep",
+                emoji = "😴",
+                category = ActivityCategory.HEALTH.name,
+                isDefault = true,
+                sortOrder = 1
+            ),
+            ActivityEntity(
+                key = "CUSTOM_123",
+                label = "Stargazing",
+                emoji = "🔭",
+                category = ActivityCategory.HOBBIES.name,
+                isDefault = false,
+                sortOrder = 19
+            )
+        )
+        val entries = listOf(
+            DiaryEntry(
+                id = 42L,
+                date = "2026-12-29",
+                moodLevel = 5,
+                activitiesCsv = "SLEEP,CUSTOM_123",
+                prompt = "What sparked curiosity?",
+                note = "Saw Orion clearly from the roof.",
+                createdAt = 1_767_000_000_000L
+            ),
+            DiaryEntry(
+                id = 43L,
+                date = "2026-12-30",
+                moodLevel = 2,
+                activitiesCsv = "",
+                prompt = "Rough patch?",
+                note = "Long day with quotes \"hello\" and\nnewline.",
+                createdAt = 1_767_050_000_000L
+            )
+        )
+        val exportedAt = 1_767_090_000_000L
+
+        val json = BackupManager.exportToJson(entries, activities, exportedAt)
+        val root = JSONObject(json)
+        assertEquals("DailyDiary", root.getString("app"))
+        assertEquals(2, root.getInt("version"))
+        assertEquals(exportedAt, root.getLong("exportedAt"))
+
+        val imported = BackupManager.importFromJson(json)
+        assertEquals(exportedAt, imported.exportedAt)
+        assertEquals(activities, imported.activities)
+        assertEquals(2, imported.entries.size)
+        // Imported entry IDs are reset to 0 so Room auto-generates fresh IDs on insert
+        assertTrue(imported.entries.all { it.id == 0L })
+        assertEquals(entries.map { it.copy(id = 0L) }, imported.entries)
+    }
+
+    @Test
+    fun importFromJson_handlesV1StyleAndMissingOptionalFields() {
+        val v1Json = """
+            {
+              "entries": [
+                {
+                  "date": "2024-02-29",
+                  "moodLevel": 4
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val payload = BackupManager.importFromJson(v1Json)
+        assertTrue(payload.activities.isEmpty())
+        assertEquals(1, payload.entries.size)
+        val entry = payload.entries.single()
+        assertEquals(0L, entry.id)
+        assertEquals("2024-02-29", entry.date)
+        assertEquals(4, entry.moodLevel)
+        assertEquals("", entry.activitiesCsv)
+        assertEquals("", entry.prompt)
+        assertEquals("", entry.note)
+        assertEquals(0L, entry.createdAt)
+        assertTrue(payload.exportedAt > 0L)
+    }
+
+    @Test
+    fun importFromJson_usesExportedAtAsDeterministicFallbackCreatedAt() {
+        val json = """
+            {
+              "exportedAt": 1700000000000,
+              "entries": [
+                { "date": "2026-12-25", "moodLevel": 5 }
+              ]
+            }
+        """.trimIndent()
+
+        val payload = BackupManager.importFromJson(json)
+        assertEquals(1700000000000L, payload.exportedAt)
+        assertEquals(1700000000000L, payload.entries.single().createdAt)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun importFromJson_missingEntriesAndActivities_throwsIllegalArgument() {
+        BackupManager.importFromJson("""{ "app": "DailyDiary", "version": 2 }""")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun importFromJson_nonArrayEntries_throwsIllegalArgument() {
+        BackupManager.importFromJson("""{ "entries": "not-an-array" }""")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun importFromJson_nonArrayActivities_throwsIllegalArgument() {
+        BackupManager.importFromJson("""{ "activities": { "key": "SLEEP" } }""")
+    }
+
+    @Test(expected = Exception::class)
+    fun importFromJson_malformedJson_throwsFailure() {
+        BackupManager.importFromJson("{ not valid json")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun importFromJson_blankJson_throwsIllegalArgument() {
+        BackupManager.importFromJson("   ")
+    }
+
+    @Test
+    fun importFromJson_clampsOutOfRangeMoodLevelToOneThroughFive() {
+        val json = """
+            {
+              "entries": [
+                { "date": "2026-12-20", "moodLevel": -10 },
+                { "date": "2026-12-21", "moodLevel": 0 },
+                { "date": "2026-12-22", "moodLevel": 3 },
+                { "date": "2026-12-23", "moodLevel": 9 },
+                { "date": "2026-12-24" }
+              ]
+            }
+        """.trimIndent()
+
+        val levels = BackupManager.importFromJson(json).entries.map { it.moodLevel }
+        assertEquals(listOf(1, 1, 3, 5, 3), levels)
+    }
+
+    @Test
+    fun importFromJson_skipsBlankAndInvalidDates() {
+        val json = """
+            {
+              "entries": [
+                { "date": "", "moodLevel": 4 },
+                { "date": "   ", "moodLevel": 4 },
+                { "date": "not-a-date", "moodLevel": 4 },
+                { "date": "2026-13-45", "moodLevel": 4 },
+                { "date": "2026-02-29", "moodLevel": 4 },
+                { "date": " 2026-12-30 ", "moodLevel": 5 }
+              ]
+            }
+        """.trimIndent()
+
+        val entries = BackupManager.importFromJson(json).entries
+        assertEquals(listOf("2026-12-30"), entries.map { it.date })
+        assertEquals(listOf(5), entries.map { it.moodLevel })
+    }
+
+    @Test
+    fun importFromJson_skipsEmptyOrDuplicateActivitiesHandlesNullsAndNormalizesFields() {
+        val json = """
+            {
+              "activities": [
+                null,
+                "invalid",
+                { "key": "", "label": "Missing Key" },
+                { "key": "   ", "label": "Blank Key" },
+                { "key": "NO_LABEL", "label": "" },
+                { "key": "NO_LABEL_2", "label": "   " },
+                { "key": " YOGA ", "label": " Yoga ", "emoji": null, "category": " health " },
+                { "key": "YOGA", "label": "Duplicate Yoga", "emoji": "X", "category": "WORK" }
+              ],
+              "entries": [
+                null,
+                "bad-entry",
+                { "date": "2026-12-30", "moodLevel": 4, "activitiesCsv": " YOGA , , YOGA , SLEEP ", "prompt": null, "note": "  hello  " }
+              ]
+            }
+        """.trimIndent()
+
+        val payload = BackupManager.importFromJson(json)
+        assertEquals(1, payload.activities.size)
+        val activity = payload.activities.single()
+        assertEquals("YOGA", activity.key)
+        assertEquals("Yoga", activity.label)
+        assertEquals("⭐", activity.emoji)
+        assertEquals(ActivityCategory.HEALTH.name, activity.category)
+
+        val entry = payload.entries.single()
+        assertEquals("YOGA,SLEEP", entry.activitiesCsv)
+        assertEquals("", entry.prompt)
+        assertEquals("hello", entry.note)
+    }
+
+    @Test
+    fun exportAndImport_emptyPayloadRoundTripsCleanly() {
+        val json = BackupManager.exportToJson(emptyList(), emptyList(), exportedAt = 1234L)
+        val payload = BackupManager.importFromJson(json)
+        assertEquals(1234L, payload.exportedAt)
+        assertTrue(payload.entries.isEmpty())
+        assertTrue(payload.activities.isEmpty())
+    }
+}

@@ -27,5 +27,6 @@ data class DiaryEntry(
             activitiesCsv.split(",")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
+                .distinct()
         }
 }

@@ -46,9 +46,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +63,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -69,14 +73,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cosmic.dailydiary.data.AppThemeStyle
 import com.cosmic.dailydiary.ui.BackupStatus
+import com.cosmic.dailydiary.ui.theme.FlameTextLight
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodRadCoral
 import com.cosmic.dailydiary.ui.theme.MoodRadGold
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.util.Date
 import java.util.Locale
 
@@ -125,19 +137,23 @@ fun GlassAmbientBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .clip(RectangleShape)
             .background(palette.background)
     ) {
         // Soft blurred ambient orbs layer behind UI
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 1f }
                 .then(blurModifier)
         ) {
             Box(
                 modifier = Modifier
                     .size(340.dp)
-                    .offset(x = (-80 + drift).dp, y = (-55 + driftAlt * 0.5f).dp)
+                    .offset(x = (-80).dp, y = (-55).dp)
+                    .graphicsLayer {
+                        translationX = drift.dp.toPx()
+                        translationY = (driftAlt * 0.5f).dp.toPx()
+                    }
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
@@ -149,7 +165,11 @@ fun GlassAmbientBackground(
                 modifier = Modifier
                     .size(300.dp)
                     .align(Alignment.CenterEnd)
-                    .offset(x = (95 + driftAlt).dp, y = (-60 + drift * 0.7f).dp)
+                    .offset(x = 95.dp, y = (-60).dp)
+                    .graphicsLayer {
+                        translationX = driftAlt.dp.toPx()
+                        translationY = (drift * 0.7f).dp.toPx()
+                    }
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
@@ -161,7 +181,11 @@ fun GlassAmbientBackground(
                 modifier = Modifier
                     .size(330.dp)
                     .align(Alignment.BottomStart)
-                    .offset(x = (-70 + driftAlt * 0.6f).dp, y = (80 + drift * 0.5f).dp)
+                    .offset(x = (-70).dp, y = 80.dp)
+                    .graphicsLayer {
+                        translationX = (driftAlt * 0.6f).dp.toPx()
+                        translationY = (drift * 0.5f).dp.toPx()
+                    }
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
@@ -173,7 +197,11 @@ fun GlassAmbientBackground(
                 modifier = Modifier
                     .size(230.dp)
                     .align(Alignment.BottomEnd)
-                    .offset(x = (55 + drift * 0.5f).dp, y = (50 - driftAlt * 0.4f).dp)
+                    .offset(x = 55.dp, y = 50.dp)
+                    .graphicsLayer {
+                        translationX = (drift * 0.5f).dp.toPx()
+                        translationY = (-driftAlt * 0.4f).dp.toPx()
+                    }
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
@@ -354,7 +382,11 @@ fun StreakFlamePill(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalDiaryPalette.current
-    val flameColor = if (streakDays > 0) MoodRadCoral else palette.textMuted
+    val flameColor = when {
+        streakDays <= 0 -> palette.textMuted
+        palette.isDark -> MoodRadCoral
+        else -> FlameTextLight
+    }
     val bgBrush = if (streakDays > 0) {
         Brush.linearGradient(
             listOf(
@@ -372,7 +404,7 @@ fun StreakFlamePill(
             .background(bgBrush)
             .border(
                 width = 1.dp,
-                color = if (streakDays > 0) MoodRadCoral.copy(alpha = 0.55f) else palette.borderSubtle,
+                color = if (streakDays > 0) flameColor.copy(alpha = 0.45f) else palette.borderSubtle,
                 shape = RoundedCornerShape(50)
             )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -392,7 +424,9 @@ fun StreakFlamePill(
                 text = if (streakDays == 1) "1 day streak" else "$streakDays day streak",
                 style = MaterialTheme.typography.labelMedium,
                 color = if (streakDays > 0) flameColor else palette.textSecondary,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -547,7 +581,8 @@ fun AutoBackupStatusPill(
     val palette = LocalDiaryPalette.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(status.lastBackupTimestamp) {
+    LaunchedEffect(status.autoBackupEnabled, status.lastBackupTimestamp) {
+        if (!status.autoBackupEnabled || status.lastBackupTimestamp <= 0L) return@LaunchedEffect
         nowMillis = System.currentTimeMillis()
         while (true) {
             delay(30_000L)
@@ -556,15 +591,21 @@ fun AutoBackupStatusPill(
     }
 
     val isActive = status.autoBackupEnabled
-    val pillColor = if (isActive) palette.statusGreen else palette.textMuted
-    val containerColor = if (isActive) {
-        palette.statusGreenContainer
-    } else {
-        palette.glassChipFill
+    val hasError = isActive && !status.lastBackupError.isNullOrBlank()
+    val pillColor = when {
+        hasError -> if (palette.isDark) Color(0xFFFF7B9B) else Color(0xFFBE214B)
+        isActive -> palette.statusGreen
+        else -> palette.textMuted
+    }
+    val containerColor = when {
+        hasError -> Color(0xFFEF476F).copy(alpha = if (palette.isDark) 0.18f else 0.12f)
+        isActive -> palette.statusGreenContainer
+        else -> palette.glassChipFill
     }
 
     val text = when {
         !isActive -> "Auto-Backup Off"
+        hasError -> if (compact) "Backup Issue" else "Auto-Backup Issue • Tap Retry"
         status.lastBackupTimestamp <= 0L -> if (compact) {
             "Auto-Backup On"
         } else {
@@ -594,7 +635,7 @@ fun AutoBackupStatusPill(
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
-                imageVector = if (isActive) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                imageVector = if (isActive && !hasError) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
                 contentDescription = null,
                 tint = pillColor,
                 modifier = Modifier.size(14.dp)
@@ -622,4 +663,63 @@ private fun formatRelativeBackupTime(timestamp: Long, now: Long): String {
             "Saved ${formatter.format(Date(timestamp))}"
         }
     }
+}
+
+/**
+ * Returns the current [LocalDate], refreshing on lifecycle resume and after midnight.
+ */
+@Composable
+fun rememberCurrentDate(): LocalDate {
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                today = LocalDate.now()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(today) {
+        val now = ZonedDateTime.now()
+        val nextMidnight = today.plusDays(1).atStartOfDay(now.zone)
+        val millisUntilMidnight = (Duration.between(now, nextMidnight).toMillis() + 500L)
+            .coerceIn(1_000L, 86_401_000L)
+        delay(millisUntilMidnight)
+        today = LocalDate.now()
+    }
+
+    return today
+}
+
+/**
+ * Returns the current hour (0..23), refreshing on lifecycle resume and at the top of each hour.
+ */
+@Composable
+fun rememberCurrentHour(): Int {
+    var hour by remember { mutableIntStateOf(LocalTime.now().hour) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hour = LocalTime.now().hour
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(hour) {
+        val now = LocalTime.now()
+        val millisToNextHour = (((59 - now.minute) * 60L + (60 - now.second)) * 1_000L + 500L)
+            .coerceIn(1_000L, 3_601_000L)
+        delay(millisToNextHour)
+        hour = LocalTime.now().hour
+    }
+
+    return hour
 }

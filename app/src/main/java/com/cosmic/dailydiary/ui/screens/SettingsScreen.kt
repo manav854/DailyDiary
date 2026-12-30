@@ -2,10 +2,14 @@ package com.cosmic.dailydiary.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -38,6 +44,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -60,6 +67,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,14 +81,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
 import com.cosmic.dailydiary.data.BackupManager
+import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.notifications.ReminderScheduler
@@ -94,13 +110,21 @@ import com.cosmic.dailydiary.ui.theme.CreamBackground
 import com.cosmic.dailydiary.ui.theme.CreamTerracotta
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
-import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.MoodRadCoral
+import com.cosmic.dailydiary.ui.theme.readableColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.time.LocalDate
 import java.util.Locale
+
+private const val MAX_BACKUP_BYTES = 10 * 1024 * 1024 // 10 MB safety cap
+
+private data class SettingsBanner(val message: String, val isError: Boolean = false)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -124,6 +148,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
@@ -134,24 +159,49 @@ fun SettingsScreen(
     var reminderMinute by remember { mutableIntStateOf(preferences.reminderMinute) }
     var showTimeDialog by remember { mutableStateOf(false) }
 
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     var pinEnabled by remember { mutableStateOf(preferences.pinEnabled && preferences.hasPin()) }
     var showSetPinDialog by remember { mutableStateOf(false) }
 
     var showAddActivityDialog by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusBanner by remember { mutableStateOf<SettingsBanner?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasNotificationPermission = granted
         if (granted) {
             reminderEnabled = true
             preferences.reminderEnabled = true
             ReminderScheduler.scheduleDaily(context, reminderHour, reminderMinute)
-            statusMessage = "Daily reminder scheduled for ${formatTime(reminderHour, reminderMinute)}"
+            statusBanner = SettingsBanner("Daily reminder scheduled for ${formatTime(reminderHour, reminderMinute)}")
         } else {
             reminderEnabled = false
             preferences.reminderEnabled = false
-            statusMessage = "Notification permission denied"
+            statusBanner = SettingsBanner("Notification permission denied", isError = true)
         }
     }
 
@@ -159,31 +209,46 @@ fun SettingsScreen(
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val uri = result.data?.data
-            if (uri != null) {
-                scope.launch {
-                    runCatching {
-                        val json = onExportJson()
-                        context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                            out.write(json.toByteArray(Charsets.UTF_8))
-                            out.flush()
-                        } ?: context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(json.toByteArray(Charsets.UTF_8))
-                            out.flush()
-                        } ?: error("Unable to open output stream")
-                    }.onSuccess {
-                        onExternalBackupSaved()
-                        val isDrive = uri.authority?.contains("docs", ignoreCase = true) == true
-                        statusMessage = if (isDrive) {
-                            "Backup saved to Google Drive!"
-                        } else {
-                            "Saved to chosen folder. Tip: tap ☰ → Drive or use Send to Drive."
-                        }
-                    }.onFailure {
-                        statusMessage = "Backup failed: ${it.localizedMessage}"
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val uri = result.data?.data
+        if (uri == null) {
+            statusBanner = SettingsBanner("No destination file selected.", isError = true)
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            try {
+                val json = onExportJson()
+                withContext(Dispatchers.IO) {
+                    val stream = try {
+                        context.contentResolver.openOutputStream(uri, "wt")
+                    } catch (_: FileNotFoundException) {
+                        null
+                    } ?: context.contentResolver.openOutputStream(uri)
+                        ?: throw IOException("Unable to open destination file.")
+                    stream.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
                     }
                 }
+                onExternalBackupSaved()
+                val isDrive = uri.authority?.contains("docs", ignoreCase = true) == true
+                statusBanner = SettingsBanner(
+                    if (isDrive) {
+                        "Backup saved to Google Drive!"
+                    } else {
+                        "Saved to chosen folder. Tip: tap ☰ → Drive or use Send to Drive."
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: SecurityException) {
+                statusBanner = SettingsBanner("Backup failed: permission denied for chosen location.", isError = true)
+            } catch (e: OutOfMemoryError) {
+                statusBanner = SettingsBanner("Backup failed: not enough memory to export.", isError = true)
+            } catch (e: IOException) {
+                statusBanner = SettingsBanner("Backup failed: ${e.localizedMessage ?: "could not write file."}", isError = true)
+            } catch (e: Exception) {
+                statusBanner = SettingsBanner("Backup failed: ${e.localizedMessage ?: "unexpected error."}", isError = true)
             }
         }
     }
@@ -192,21 +257,41 @@ fun SettingsScreen(
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val uri = result.data?.data
-            if (uri != null) {
-                scope.launch {
-                    runCatching {
-                        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                            it.readText()
-                        } ?: error("Empty file")
-                        onImportJson(text).getOrThrow()
-                    }.onSuccess { (entryCount, activityCount) ->
-                        statusMessage = "Restored $entryCount new entries & synced $activityCount activities!"
-                    }.onFailure {
-                        statusMessage = "Restore failed: invalid backup JSON"
-                    }
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val uri = result.data?.data
+        if (uri == null) {
+            statusBanner = SettingsBanner("No backup file selected.", isError = true)
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    readBackupTextSafely(context.contentResolver, uri)
                 }
+                if (text.isBlank()) {
+                    statusBanner = SettingsBanner("Restore failed: selected file is empty.", isError = true)
+                    return@launch
+                }
+                val (entryCount, activityCount) = onImportJson(text).getOrThrow()
+                statusBanner = SettingsBanner(
+                    if (entryCount == 0) {
+                        "Everything is already up to date! ($activityCount activities synced)"
+                    } else {
+                        "Restored $entryCount new entries & synced $activityCount activities!"
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: SecurityException) {
+                statusBanner = SettingsBanner("Restore failed: permission denied for selected file.", isError = true)
+            } catch (_: FileNotFoundException) {
+                statusBanner = SettingsBanner("Restore failed: selected file could not be found.", isError = true)
+            } catch (_: OutOfMemoryError) {
+                statusBanner = SettingsBanner("Restore failed: file is too large for available memory.", isError = true)
+            } catch (e: IOException) {
+                statusBanner = SettingsBanner("Restore failed: ${e.localizedMessage ?: "could not read file."}", isError = true)
+            } catch (e: Exception) {
+                statusBanner = SettingsBanner("Restore failed: ${e.localizedMessage ?: "invalid backup JSON."}", isError = true)
             }
         }
     }
@@ -238,11 +323,19 @@ fun SettingsScreen(
             )
         }
 
-        AnimatedVisibility(visible = statusMessage != null) {
+        AnimatedVisibility(visible = statusBanner != null) {
+            val banner = statusBanner
+            val isError = banner?.isError == true
+            val bannerAccent = if (isError) Mood.AWFUL.readableColor(palette.isDark) else palette.statusGreen
+            val bannerBg = if (isError) {
+                Mood.AWFUL.color.copy(alpha = if (palette.isDark) 0.16f else 0.10f)
+            } else {
+                palette.statusGreenContainer
+            }
             Surface(
-                color = palette.statusGreenContainer,
+                color = bannerBg,
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, palette.statusGreen.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, bannerAccent.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -256,20 +349,20 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
+                            imageVector = if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = palette.statusGreen,
+                            tint = bannerAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = statusMessage.orEmpty(),
+                            text = banner?.message.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textPrimary
                         )
                     }
                     IconButton(
-                        onClick = { statusMessage = null },
-                        modifier = Modifier.size(28.dp)
+                        onClick = { statusBanner = null },
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -455,18 +548,28 @@ fun SettingsScreen(
                     checked = backupStatus.autoBackupEnabled,
                     onCheckedChange = { enabled ->
                         onAutoBackupChange(enabled)
-                        statusMessage = if (enabled) {
-                            "Auto-Backup enabled & updated!"
-                        } else {
-                            "Auto-Backup paused"
-                        }
+                        statusBanner = SettingsBanner(
+                            if (enabled) {
+                                "Auto-Backup enabled & updating..."
+                            } else {
+                                "Auto-Backup paused"
+                            }
+                        )
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = palette.onAccent,
+                        checkedThumbColor = palette.onStatusGreen,
                         checkedTrackColor = palette.statusGreen,
                         uncheckedThumbColor = palette.textSecondary,
                         uncheckedTrackColor = palette.glassChipFill
                     )
+                )
+            }
+
+            if (!backupStatus.lastBackupError.isNullOrBlank()) {
+                Text(
+                    text = "Last auto-backup error: ${backupStatus.lastBackupError}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Mood.AWFUL.readableColor(palette.isDark)
                 )
             }
 
@@ -479,22 +582,28 @@ fun SettingsScreen(
                         scope.launch {
                             onRestoreLocalBackup()
                                 .onSuccess { (entryCount, activityCount) ->
-                                    statusMessage = if (entryCount == 0) {
-                                        "Everything is already up to date!"
-                                    } else {
-                                        "Restored $entryCount entries & $activityCount activities!"
-                                    }
+                                    statusBanner = SettingsBanner(
+                                        if (entryCount == 0) {
+                                            "Everything is already up to date!"
+                                        } else {
+                                            "Restored $entryCount entries & synced $activityCount activities!"
+                                        }
+                                    )
                                 }
                                 .onFailure {
-                                    statusMessage = it.localizedMessage ?: "No local backup found yet"
+                                    statusBanner = SettingsBanner(
+                                        it.localizedMessage ?: "No local backup found yet",
+                                        isError = true
+                                    )
                                 }
                         }
                     },
                     enabled = backupStatus.hasLocalBackupFile,
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.statusGreen,
-                        contentColor = Color.White,
+                        contentColor = palette.onStatusGreen,
                         disabledContainerColor = palette.glassChipFill,
                         disabledContentColor = palette.textMuted
                     ),
@@ -506,12 +615,17 @@ fun SettingsScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Restore Backup", maxLines = 1)
+                    Text(
+                        text = "Restore Backup",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 OutlinedButton(
                     onClick = {
                         onRunBackupNow()
-                        statusMessage = "Local backup refreshed & Google sync queued!"
+                        statusBanner = SettingsBanner("Local backup refresh & Google sync queued!")
                     },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, palette.borderSubtle)
@@ -535,10 +649,13 @@ fun SettingsScreen(
                         putExtra(Intent.EXTRA_LOCAL_ONLY, false)
                         putExtra("android.content.extra.SHOW_ADVANCED", true)
                     }
-                    runCatching {
+                    try {
                         createDocumentLauncher.launch(intent)
-                    }.onFailure {
-                        statusMessage = "No file picker found. Use Send to Drive or Share Backup below."
+                    } catch (_: ActivityNotFoundException) {
+                        statusBanner = SettingsBanner(
+                            "No file picker found. Use Send to Drive or Share Backup below.",
+                            isError = true
+                        )
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -554,7 +671,12 @@ fun SettingsScreen(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Backup to Google Drive", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Backup to Google Drive",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Row(
@@ -564,7 +686,7 @@ fun SettingsScreen(
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            runCatching {
+                            try {
                                 val json = onExportJson()
                                 val uri = withContext(Dispatchers.IO) {
                                     BackupManager.createShareableBackupUri(context, json)
@@ -580,39 +702,71 @@ fun SettingsScreen(
                                 val driveIntent = Intent(sendIntent).apply {
                                     setPackage("com.google.android.apps.docs")
                                 }
-                                if (driveIntent.resolveActivity(context.packageManager) != null) {
-                                    context.startActivity(driveIntent)
+                                val openedDrive = if (driveIntent.resolveActivity(context.packageManager) != null) {
+                                    try {
+                                        context.startActivity(driveIntent)
+                                        true
+                                    } catch (_: ActivityNotFoundException) {
+                                        false
+                                    }
                                 } else {
+                                    false
+                                }
+                                if (!openedDrive) {
                                     val chooser = Intent.createChooser(sendIntent, "Save DailyDiary JSON to Drive")
                                     chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     context.startActivity(chooser)
                                 }
-                            }.onSuccess {
-                                onExternalBackupSaved()
-                                statusMessage = "Choose My Drive & tap Save to upload your backup."
-                            }.onFailure {
-                                statusMessage = "Could not open Google Drive: ${it.localizedMessage}"
+                                // Do not call onExternalBackupSaved() here: ACTION_SEND only opens the
+                                // target app and does not confirm whether the user actually completed upload.
+                                statusBanner = SettingsBanner(
+                                    "Choose My Drive & tap Save to finish uploading your backup."
+                                )
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: ActivityNotFoundException) {
+                                statusBanner = SettingsBanner(
+                                    "No app available to upload or share backups.",
+                                    isError = true
+                                )
+                            } catch (e: OutOfMemoryError) {
+                                statusBanner = SettingsBanner(
+                                    "Could not prepare backup: not enough memory.",
+                                    isError = true
+                                )
+                            } catch (e: Exception) {
+                                statusBanner = SettingsBanner(
+                                    "Could not open Google Drive: ${e.localizedMessage ?: "unexpected error."}",
+                                    isError = true
+                                )
                             }
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, palette.borderSubtle),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CloudUpload,
                         contentDescription = null,
                         tint = accent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Send to Drive", color = palette.textPrimary, maxLines = 1)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Send to Drive",
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            runCatching {
+                            try {
                                 val json = onExportJson()
                                 val uri = withContext(Dispatchers.IO) {
                                     BackupManager.createShareableBackupUri(context, json)
@@ -628,23 +782,45 @@ fun SettingsScreen(
                                 val chooser = Intent.createChooser(shareIntent, "Share DailyDiary Backup (.json)")
                                 chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 context.startActivity(chooser)
-                            }.onFailure {
-                                statusMessage = "Share failed: ${it.localizedMessage}"
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: ActivityNotFoundException) {
+                                statusBanner = SettingsBanner(
+                                    "No app available to share backups.",
+                                    isError = true
+                                )
+                            } catch (e: OutOfMemoryError) {
+                                statusBanner = SettingsBanner(
+                                    "Could not prepare backup: not enough memory.",
+                                    isError = true
+                                )
+                            } catch (e: Exception) {
+                                statusBanner = SettingsBanner(
+                                    "Share failed: ${e.localizedMessage ?: "unexpected error."}",
+                                    isError = true
+                                )
                             }
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, palette.borderSubtle),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
                         contentDescription = null,
                         tint = palette.textSecondary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share Backup", color = palette.textPrimary, maxLines = 1)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Share Backup",
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -660,10 +836,13 @@ fun SettingsScreen(
                         putExtra(Intent.EXTRA_LOCAL_ONLY, false)
                         putExtra("android.content.extra.SHOW_ADVANCED", true)
                     }
-                    runCatching {
+                    try {
                         openDocumentLauncher.launch(intent)
-                    }.onFailure {
-                        statusMessage = "No file picker found to open backups."
+                    } catch (_: ActivityNotFoundException) {
+                        statusBanner = SettingsBanner(
+                            "No file picker found to open backups.",
+                            isError = true
+                        )
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -677,7 +856,12 @@ fun SettingsScreen(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Restore from Google Drive", color = palette.textPrimary)
+                Text(
+                    text = "Restore from Google Drive",
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Text(
@@ -720,9 +904,17 @@ fun SettingsScreen(
                             color = palette.textPrimary
                         )
                         Text(
-                            text = if (reminderEnabled) "Every day at ${formatTime(reminderHour, reminderMinute)}" else "Off",
+                            text = when {
+                                !reminderEnabled -> "Off"
+                                !hasNotificationPermission -> "Notification permission off in system settings"
+                                else -> "Every day at ${formatTime(reminderHour, reminderMinute)}"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textSecondary
+                            color = if (reminderEnabled && !hasNotificationPermission) {
+                                Mood.AWFUL.readableColor(palette.isDark)
+                            } else {
+                                palette.textSecondary
+                            }
                         )
                     }
                 }
@@ -738,16 +930,19 @@ fun SettingsScreen(
                             if (needsPermission) {
                                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
+                                hasNotificationPermission = true
                                 reminderEnabled = true
                                 preferences.reminderEnabled = true
                                 ReminderScheduler.scheduleDaily(context, reminderHour, reminderMinute)
-                                statusMessage = "Reminder set for ${formatTime(reminderHour, reminderMinute)}"
+                                statusBanner = SettingsBanner(
+                                    "Reminder set for ${formatTime(reminderHour, reminderMinute)}"
+                                )
                             }
                         } else {
                             reminderEnabled = false
                             preferences.reminderEnabled = false
                             ReminderScheduler.cancel(context)
-                            statusMessage = "Daily reminder turned off"
+                            statusBanner = SettingsBanner("Daily reminder turned off")
                         }
                     },
                     colors = SwitchDefaults.colors(
@@ -821,7 +1016,7 @@ fun SettingsScreen(
                         } else {
                             preferences.clearPin()
                             pinEnabled = false
-                            statusMessage = "PIN lock disabled"
+                            statusBanner = SettingsBanner("PIN lock disabled")
                         }
                     },
                     colors = SwitchDefaults.colors(
@@ -855,7 +1050,12 @@ fun SettingsScreen(
                 Text(
                     "Custom Activities",
                     style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
                 GlassPillSurface(
                     accentTint = accent,
@@ -872,7 +1072,13 @@ fun SettingsScreen(
                             tint = accent,
                             modifier = Modifier.size(16.dp)
                         )
-                        Text("Add", style = MaterialTheme.typography.labelMedium, color = accent)
+                        Text(
+                            text = "Add",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -891,23 +1097,31 @@ fun SettingsScreen(
                     customActivities.forEach { act ->
                         GlassPillSurface(shape = RoundedCornerShape(14.dp)) {
                             Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = "${act.emoji} ${act.label}",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textPrimary
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Delete ${act.label}",
-                                    tint = MoodAwfulCrimson,
+                                Box(
                                     modifier = Modifier
-                                        .size(16.dp)
+                                        .clip(CircleShape)
                                         .clickable { onDeleteActivity(act) }
-                                )
+                                        .padding(4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Delete ${act.label}",
+                                        tint = Mood.AWFUL.readableColor(palette.isDark),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -934,8 +1148,8 @@ fun SettingsScreen(
 
     if (showTimeDialog) {
         ReminderTimeDialog(
-            initialHour = reminderHour,
-            initialMinute = reminderMinute,
+            initialHour = reminderHour.coerceIn(0, 23),
+            initialMinute = reminderMinute.coerceIn(0, 59),
             onDismiss = { showTimeDialog = false },
             onConfirm = { h, m ->
                 reminderHour = h
@@ -944,7 +1158,7 @@ fun SettingsScreen(
                 preferences.reminderMinute = m
                 ReminderScheduler.scheduleDaily(context, h, m)
                 showTimeDialog = false
-                statusMessage = "Reminder updated to ${formatTime(h, m)}"
+                statusBanner = SettingsBanner("Reminder updated to ${formatTime(h, m)}")
             }
         )
     }
@@ -956,9 +1170,45 @@ fun SettingsScreen(
                 preferences.setPin(newPin)
                 pinEnabled = true
                 showSetPinDialog = false
-                statusMessage = "4-digit PIN lock enabled!"
+                statusBanner = SettingsBanner("4-digit PIN lock enabled!")
             }
         )
+    }
+}
+
+private fun readBackupTextSafely(contentResolver: ContentResolver, uri: Uri): String {
+    // Best-effort metadata size check before opening the stream
+    runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                    val size = cursor.getLong(sizeIndex)
+                    if (size > MAX_BACKUP_BYTES) {
+                        throw IOException("Backup file is too large (max 10 MB).")
+                    }
+                }
+            }
+        }
+    }.onFailure { if (it is IOException) throw it }
+
+    val input = contentResolver.openInputStream(uri)
+        ?: throw FileNotFoundException("Unable to open selected file.")
+
+    return input.use { stream ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > MAX_BACKUP_BYTES) {
+                throw IOException("Backup file is too large (max 10 MB).")
+            }
+            output.write(buffer, 0, read)
+        }
+        output.toString(Charsets.UTF_8.name())
     }
 }
 
@@ -971,13 +1221,14 @@ private fun ReminderTimeDialog(
 ) {
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
-    var hour by remember { mutableIntStateOf(initialHour) }
-    var minute by remember { mutableIntStateOf(initialMinute) }
+    var hour by remember { mutableIntStateOf(initialHour.coerceIn(0, 23)) }
+    var minute by remember { mutableIntStateOf(initialMinute.coerceIn(0, 59)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surface,
         titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         title = { Text("Reminder Time", style = MaterialTheme.typography.titleLarge) },
         text = {
             Row(
@@ -1035,6 +1286,7 @@ private fun SetPinDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surface,
         titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         title = { Text("Set 4-Digit PIN", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1043,10 +1295,18 @@ private fun SetPinDialog(
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin = it },
                     label = { Text("Enter 4 digits") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Next
+                    ),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accent,
                         unfocusedBorderColor = palette.borderSubtle,
+                        focusedLabelColor = accent,
+                        unfocusedLabelColor = palette.textSecondary,
+                        cursorColor = accent,
                         focusedTextColor = palette.textPrimary,
                         unfocusedTextColor = palette.textPrimary
                     ),
@@ -1057,10 +1317,18 @@ private fun SetPinDialog(
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) confirm = it },
                     label = { Text("Confirm 4 digits") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Done
+                    ),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accent,
                         unfocusedBorderColor = palette.borderSubtle,
+                        focusedLabelColor = accent,
+                        unfocusedLabelColor = palette.textSecondary,
+                        cursorColor = accent,
                         focusedTextColor = palette.textPrimary,
                         unfocusedTextColor = palette.textPrimary
                     ),
@@ -1070,7 +1338,7 @@ private fun SetPinDialog(
                     Text(
                         text = "PINs do not match",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MoodAwfulCrimson
+                        color = Mood.AWFUL.readableColor(palette.isDark)
                     )
                 }
             }

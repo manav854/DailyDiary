@@ -27,10 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cosmic.dailydiary.data.Mood
@@ -60,10 +61,14 @@ import com.cosmic.dailydiary.ui.StatsUiState
 import com.cosmic.dailydiary.ui.TrendPoint
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
+import com.cosmic.dailydiary.ui.components.rememberCurrentDate
+import com.cosmic.dailydiary.ui.theme.FlameTextLight
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
+import com.cosmic.dailydiary.ui.theme.MoodOnColor
 import com.cosmic.dailydiary.ui.theme.MoodRadCoral
 import com.cosmic.dailydiary.ui.theme.MoodRadGold
+import com.cosmic.dailydiary.ui.theme.readableColor
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -78,6 +83,7 @@ fun StatsScreen(
 ) {
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
+    val today = rememberCurrentDate()
     val scrollState = rememberScrollState()
     var heatmapMode by remember { mutableStateOf("YEAR") } // YEAR or MONTH
     var trendRange by remember { mutableIntStateOf(30) } // 7 or 30
@@ -114,6 +120,7 @@ fun StatsScreen(
         }
 
         // Asymmetric Bento KPI Row: Featured Streak + Average Mood
+        val streakTextColor = if (palette.isDark) MoodRadCoral else FlameTextLight
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -138,14 +145,14 @@ fun StatsScreen(
                     Icon(
                         imageVector = Icons.Rounded.LocalFireDepartment,
                         contentDescription = null,
-                        tint = Color(0xFF121218),
+                        tint = MoodOnColor,
                         modifier = Modifier.size(22.dp)
                     )
                 }
                 Text(
                     text = "${stats.currentStreak}d",
                     style = MaterialTheme.typography.displaySmall,
-                    color = MoodRadCoral
+                    color = streakTextColor
                 )
                 Text(
                     text = "Current Streak",
@@ -160,39 +167,40 @@ fun StatsScreen(
                 )
             }
 
-            val avgMoodEnum = if (stats.totalEntries > 0) {
+            val avgMoodEnum = if (stats.totalEntries > 0 && stats.averageMood.isFinite()) {
                 Mood.fromAverage(stats.averageMood.toDouble())
             } else null
-            val avgColor = avgMoodEnum?.color ?: accent
+            val avgTintColor = avgMoodEnum?.color ?: accent
+            val avgTextColor = avgMoodEnum?.readableColor(palette.isDark) ?: accent
 
             GlassCard(
                 modifier = Modifier
                     .weight(0.9f)
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(24.dp),
-                accentTint = avgColor,
+                accentTint = avgTintColor,
                 contentPadding = 16.dp
             ) {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(avgColor.copy(alpha = 0.22f)),
+                        .background(avgTintColor.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = avgMoodEnum?.icon ?: Icons.Rounded.Star,
                         contentDescription = null,
-                        tint = avgColor,
+                        tint = avgTextColor,
                         modifier = Modifier.size(22.dp)
                     )
                 }
                 Text(
-                    text = if (stats.totalEntries > 0) {
+                    text = if (stats.totalEntries > 0 && stats.averageMood.isFinite()) {
                         String.format(Locale.getDefault(), "%.1f", stats.averageMood)
                     } else "—",
                     style = MaterialTheme.typography.displaySmall,
-                    color = avgColor
+                    color = avgTextColor
                 )
                 Text(
                     text = avgMoodEnum?.let { "Avg: ${it.label}" } ?: "Average Mood",
@@ -217,17 +225,22 @@ fun StatsScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ShowChart,
+                        imageVector = Icons.AutoMirrored.Rounded.ShowChart,
                         contentDescription = null,
                         tint = accent
                     )
                     Text(
                         text = "Mood Trend",
                         style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -242,6 +255,8 @@ fun StatsScreen(
                                 text = "${range}D",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) palette.onAccent else palette.textSecondary,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -265,7 +280,10 @@ fun StatsScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.GridView,
@@ -275,7 +293,9 @@ fun StatsScreen(
                     Text(
                         text = if (heatmapMode == "YEAR") "Year in Pixels" else "Month Heatmap",
                         style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -290,6 +310,8 @@ fun StatsScreen(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) palette.onAccent else palette.textSecondary,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -299,19 +321,20 @@ fun StatsScreen(
 
             if (heatmapMode == "YEAR") {
                 YearInPixelsGrid(
-                    year = LocalDate.now().year,
+                    year = today.year,
                     dayAverages = stats.dayAverages
                 )
             } else {
                 MonthlyHeatmapGrid(
-                    month = YearMonth.now(),
+                    month = YearMonth.from(today),
                     dayAverages = stats.dayAverages
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Mood.entries.reversed().forEach { mood ->
                     Row(
@@ -327,7 +350,9 @@ fun StatsScreen(
                         Text(
                             text = mood.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = palette.textMuted
+                            color = palette.textMuted,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -356,8 +381,16 @@ fun StatsScreen(
 
             Mood.entries.forEach { mood ->
                 val count = stats.moodCounts[mood] ?: 0
-                val targetFraction = if (stats.totalEntries == 0) 0f else count.toFloat() / maxCount.toFloat()
-                val percent = if (stats.totalEntries == 0) 0 else ((count * 100f) / stats.totalEntries).toInt()
+                val targetFraction = if (stats.totalEntries == 0) {
+                    0f
+                } else {
+                    (count.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
+                }
+                val percent = if (stats.totalEntries == 0) {
+                    0
+                } else {
+                    ((count * 100f) / stats.totalEntries).toInt().coerceIn(0, 100)
+                }
                 val animatedFraction by animateFloatAsState(
                     targetValue = targetFraction,
                     animationSpec = tween(durationMillis = 550),
@@ -367,19 +400,21 @@ fun StatsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = mood.icon,
                         contentDescription = mood.label,
-                        tint = mood.color,
+                        tint = mood.readableColor(palette.isDark),
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = mood.label,
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textPrimary,
-                        modifier = Modifier.width(46.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.width(48.dp)
                     )
                     Box(
                         modifier = Modifier
@@ -391,7 +426,7 @@ fun StatsScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
-                                .fillMaxWidth(animatedFraction)
+                                .fillMaxWidth(animatedFraction.coerceIn(0f, 1f))
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     Brush.horizontalGradient(
@@ -406,7 +441,9 @@ fun StatsScreen(
                         fontWeight = FontWeight.Bold,
                         color = palette.textSecondary,
                         textAlign = TextAlign.End,
-                        modifier = Modifier.width(56.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.width(62.dp)
                     )
                 }
             }
@@ -434,8 +471,10 @@ fun StatsScreen(
                             Text(
                                 text = mood.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) Color(0xFF121218) else palette.textSecondary,
+                                color = if (selected) MoodOnColor else palette.textSecondary,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -456,13 +495,20 @@ fun StatsScreen(
                         Text(
                             text = "${insight.activity.emoji}  ${insight.activity.label}",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = palette.textPrimary
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
                         Text(
                             text = "${insight.count}×",
                             style = MaterialTheme.typography.titleMedium,
-                            color = activeInsightMood.color,
-                            fontWeight = FontWeight.Bold
+                            color = activeInsightMood.readableColor(palette.isDark),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -514,7 +560,8 @@ private fun MoodTrendLineChart(
     accentColor: Color
 ) {
     val palette = LocalDiaryPalette.current
-    if (points.isEmpty()) {
+    val validPoints = remember(points) { points.filter { it.averageMood.isFinite() } }
+    if (validPoints.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -526,13 +573,15 @@ private fun MoodTrendLineChart(
             Text(
                 text = "Log a few days to reveal your mood curve!",
                 style = MaterialTheme.typography.bodyMedium,
-                color = palette.textMuted
+                color = palette.textMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
         }
         return
     }
 
-    val dateFormatter = DateTimeFormatter.ofPattern("MMM d")
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("MMM d") }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Canvas(
@@ -543,6 +592,7 @@ private fun MoodTrendLineChart(
         ) {
             val width = size.width
             val height = size.height
+            if (width <= 0f || height <= 0f) return@Canvas
             val minY = 1f
             val maxY = 5f
 
@@ -556,11 +606,11 @@ private fun MoodTrendLineChart(
                 )
             }
 
-            val coords = points.mapIndexed { idx, point ->
-                val x = if (points.size == 1) {
+            val coords = validPoints.mapIndexed { idx, point ->
+                val x = if (validPoints.size == 1) {
                     width / 2f
                 } else {
-                    (idx.toFloat() / (points.size - 1).toFloat()) * width
+                    (idx.toFloat() / (validPoints.size - 1).toFloat()) * width
                 }
                 val clamped = point.averageMood.coerceIn(minY, maxY)
                 val y = height - ((clamped - minY) / (maxY - minY)) * height
@@ -600,9 +650,9 @@ private fun MoodTrendLineChart(
             }
 
             coords.forEachIndexed { idx, offset ->
-                val pointMood = Mood.fromAverage(points[idx].averageMood.toDouble())
+                val pointMood = Mood.fromAverage(validPoints[idx].averageMood.toDouble())
                 drawCircle(
-                    color = palette.background,
+                    color = palette.surface,
                     radius = 6.dp.toPx(),
                     center = offset
                 )
@@ -616,16 +666,16 @@ private fun MoodTrendLineChart(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = if (validPoints.size == 1) Arrangement.Center else Arrangement.SpaceBetween
         ) {
             Text(
-                text = points.first().date.format(dateFormatter),
+                text = validPoints.first().date.format(dateFormatter),
                 style = MaterialTheme.typography.labelMedium,
                 color = palette.textMuted
             )
-            if (points.size > 1) {
+            if (validPoints.size > 1) {
                 Text(
-                    text = points.last().date.format(dateFormatter),
+                    text = validPoints.last().date.format(dateFormatter),
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.textMuted
                 )
@@ -653,7 +703,7 @@ private fun YearInPixelsGrid(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Spacer(modifier = Modifier.width(20.dp))
+            Spacer(modifier = Modifier.width(22.dp))
             monthLetters.forEach { letter ->
                 Text(
                     text = letter,
@@ -661,6 +711,8 @@ private fun YearInPixelsGrid(
                     fontWeight = FontWeight.Bold,
                     color = palette.textMuted,
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.width(18.dp)
                 )
             }
@@ -676,13 +728,15 @@ private fun YearInPixelsGrid(
                     fontSize = 9.sp,
                     color = palette.textMuted,
                     textAlign = TextAlign.End,
-                    modifier = Modifier.width(20.dp)
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(22.dp)
                 )
                 for (month in 1..12) {
                     val ym = YearMonth.of(year, month)
                     if (day <= ym.lengthOfMonth()) {
                         val date = ym.atDay(day)
-                        val avg = dayAverages[date]
+                        val avg = dayAverages[date]?.takeIf { it.isFinite() }
                         val pixelColor = avg?.let { Mood.fromAverage(it.toDouble()).color } ?: palette.glassChipFill
                         Box(
                             modifier = Modifier
@@ -705,7 +759,9 @@ private fun MonthlyHeatmapGrid(
     dayAverages: Map<LocalDate, Float>
 ) {
     val palette = LocalDiaryPalette.current
-    val label = "${month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${month.year}"
+    val label = remember(month) {
+        "${month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${month.year}"
+    }
     val firstDay = month.atDay(1)
     val leading = firstDay.dayOfWeek.value - 1
     val daysInMonth = month.lengthOfMonth()
@@ -726,7 +782,7 @@ private fun MonthlyHeatmapGrid(
                     val d = row * 7 + col - leading + 1
                     if (d in 1..daysInMonth) {
                         val date = month.atDay(d)
-                        val avg = dayAverages[date]
+                        val avg = dayAverages[date]?.takeIf { it.isFinite() }
                         val bg = avg?.let { Mood.fromAverage(it.toDouble()).color } ?: palette.glassChipFill
                         Box(
                             modifier = Modifier
@@ -739,7 +795,9 @@ private fun MonthlyHeatmapGrid(
                             Text(
                                 text = d.toString(),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (avg != null) Color(0xFF121218) else palette.textMuted
+                                maxLines = 1,
+                                softWrap = false,
+                                color = if (avg != null) MoodOnColor else palette.textMuted
                             )
                         }
                     } else {

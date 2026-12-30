@@ -64,6 +64,7 @@ enum class Mood(
         fun fromLevel(level: Int): Mood = entries.firstOrNull { it.level == level } ?: MEH
 
         fun fromAverage(avg: Double): Mood = when {
+            !avg.isFinite() -> MEH
             avg >= 4.5 -> RAD
             avg >= 3.5 -> GOOD
             avg >= 2.5 -> MEH
@@ -80,8 +81,10 @@ enum class ActivityCategory(val label: String, val emoji: String) {
     HOBBIES("Hobbies", "✨");
 
     companion object {
-        fun fromName(name: String): ActivityCategory =
-            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: HOBBIES
+        fun fromName(name: String): ActivityCategory {
+            val normalized = name.trim()
+            return entries.firstOrNull { it.name.equals(normalized, ignoreCase = true) } ?: HOBBIES
+        }
     }
 }
 

@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -54,9 +56,11 @@ import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.DefaultActivities
 import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.ui.DiaryViewModel
+import com.cosmic.dailydiary.ui.theme.DestructiveRed
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
+import com.cosmic.dailydiary.ui.theme.readableColor
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -72,12 +76,17 @@ fun EntryCard(
 ) {
     val mood = entry.mood
     val palette = LocalDiaryPalette.current
+    val moodForeground = mood.readableColor(palette.isDark)
     var confirmDelete by remember { mutableStateOf(false) }
 
-    val displayDate = runCatching {
-        LocalDate.parse(entry.date).format(DateTimeFormatter.ofPattern("EEE, MMM d"))
-    }.getOrDefault(entry.date)
-    val displayTime = DiaryViewModel.formatTimestamp(entry.createdAt)
+    val displayDate = remember(entry.date) {
+        runCatching {
+            LocalDate.parse(entry.date).format(DateTimeFormatter.ofPattern("EEE, MMM d"))
+        }.getOrDefault(entry.date)
+    }
+    val displayTime = remember(entry.createdAt) {
+        DiaryViewModel.formatTimestamp(entry.createdAt)
+    }
 
     GlassCard(
         modifier = modifier,
@@ -93,24 +102,26 @@ fun EntryCard(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 4.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(mood.color.copy(alpha = if (palette.isDark) 0.22f else 0.16f))
-                        .border(1.5.dp, mood.color, CircleShape),
+                        .border(1.5.dp, if (palette.isDark) mood.color else moodForeground.copy(alpha = 0.65f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = mood.icon,
-                        contentDescription = mood.label,
-                        tint = mood.color,
+                        contentDescription = null,
+                        tint = moodForeground,
                         modifier = Modifier.size(26.dp)
                     )
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -118,13 +129,17 @@ fun EntryCard(
                         Text(
                             text = mood.label,
                             style = MaterialTheme.typography.titleMedium,
-                            color = mood.color,
-                            fontWeight = FontWeight.Bold
+                            color = moodForeground,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = "• ${mood.cosmicTag}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = palette.textMuted
+                            color = palette.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Row(
@@ -135,7 +150,9 @@ fun EntryCard(
                             Text(
                                 text = "$displayDate ·",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = palette.textSecondary
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Icon(
@@ -147,7 +164,9 @@ fun EntryCard(
                         Text(
                             text = displayTime,
                             style = MaterialTheme.typography.labelMedium,
-                            color = palette.textSecondary
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -155,7 +174,7 @@ fun EntryCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = { onEdit(entry) },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
@@ -166,12 +185,12 @@ fun EntryCard(
                 }
                 IconButton(
                     onClick = { confirmDelete = true },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Delete entry",
-                        tint = MoodAwfulCrimson.copy(alpha = 0.85f),
+                        tint = if (palette.isDark) MoodAwfulCrimson.copy(alpha = 0.90f) else DestructiveRed,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -196,6 +215,8 @@ fun EntryCard(
                             text = "$emoji $label",
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -236,7 +257,7 @@ fun EntryCard(
                         onDelete(entry)
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MoodAwfulCrimson,
+                        containerColor = DestructiveRed,
                         contentColor = Color.White
                     )
                 ) {
@@ -276,7 +297,10 @@ fun AddActivityDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -349,16 +373,16 @@ fun AddActivityDialog(
                     color = palette.textSecondary
                 )
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(8),
+                    columns = GridCells.Adaptive(minSize = 38.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.height(140.dp)
+                    modifier = Modifier.height(152.dp)
                 ) {
                     items(DefaultActivities.emojiChoices) { emoji ->
                         val isChosen = emoji == selectedEmoji
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .height(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (isChosen) accent.copy(alpha = 0.25f) else palette.surfaceElevated
@@ -380,7 +404,7 @@ fun AddActivityDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onAdd(name, selectedEmoji, selectedCategory)
+                    onAdd(name.trim(), selectedEmoji, selectedCategory)
                     onDismiss()
                 },
                 enabled = name.isNotBlank(),

@@ -22,6 +22,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.cosmic.dailydiary.data.AppThemeStyle
+import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.ThemeMode
 
 // Warm Cream Minimal palette
@@ -30,8 +31,8 @@ val CreamSurface = Color(0xFFFFFFFF)
 val CreamElevated = Color(0xFFF2ECE1)
 val CreamEspresso = Color(0xFF231F20)
 val CreamSecondaryText = Color(0xFF5C5552)
-val CreamMutedText = Color(0xFF8A817C)
-val CreamTerracotta = Color(0xFFC46B48)
+val CreamMutedText = Color(0xFF6E6560)
+val CreamTerracotta = Color(0xFFB05433)
 val CreamSage = Color(0xFF6B8F71)
 val CreamBorder = Color(0xFFE3DACB)
 
@@ -49,13 +50,34 @@ val MoodMehSky = Color(0xFF4EA8DE)
 val MoodBadPurple = Color(0xFFA663CC)
 val MoodAwfulCrimson = Color(0xFFEF476F)
 
+// Accessible foreground/action colors
+val MoodOnColor = Color(0xFF121218)
+val DestructiveRed = Color(0xFFC81E4B)
+val FlameTextLight = Color(0xFFA8420C)
+
 // Khatabook-style status green
 val BackupGreen = Color(0xFF22C55E)
-val BackupGreenDark = Color(0xFF15803D)
+val BackupGreenDark = Color(0xFF116A32)
 
 val TextPrimary = Color(0xFFFFFFFF)
 val TextSecondary = Color(0xFFB5B5C6)
-val TextMuted = Color(0xFF7B7B8F)
+val TextMuted = Color(0xFF9494AA)
+
+/**
+ * High-contrast mood foreground color for text and icons placed directly on theme surfaces.
+ * Keeps vibrant Kurzgesagt hues in dark themes and deepens them to WCAG AA in light themes.
+ */
+fun Mood.readableColor(isDark: Boolean): Color = if (isDark) {
+    color
+} else {
+    when (this) {
+        Mood.RAD -> Color(0xFFB84D0C)
+        Mood.GOOD -> Color(0xFF127857)
+        Mood.MEH -> Color(0xFF1B6DA1)
+        Mood.BAD -> Color(0xFF783A9D)
+        Mood.AWFUL -> Color(0xFFBE214B)
+    }
+}
 
 @Immutable
 data class DiaryPalette(
@@ -81,6 +103,7 @@ data class DiaryPalette(
     val orbTertiary: Color,
     val orbAlpha: Float,
     val statusGreen: Color,
+    val onStatusGreen: Color,
     val statusGreenContainer: Color
 )
 
@@ -107,6 +130,7 @@ private val WarmCreamPalette = DiaryPalette(
     orbTertiary = Color(0xFFF3DEC0), // soft golden paper wash
     orbAlpha = 0.48f,
     statusGreen = BackupGreenDark,
+    onStatusGreen = Color.White,
     statusGreenContainer = BackupGreen.copy(alpha = 0.15f)
 )
 
@@ -133,6 +157,7 @@ private val AmoledDarkPalette = DiaryPalette(
     orbTertiary = MoodGoodMint,
     orbAlpha = 0.44f,
     statusGreen = BackupGreen,
+    onStatusGreen = AmoledBackground,
     statusGreenContainer = BackupGreen.copy(alpha = 0.18f)
 )
 
@@ -227,17 +252,17 @@ fun CosmicDiaryTheme(
 
     val targetPrimary = when {
         dynamicScheme != null -> dynamicScheme.primary
-        themeStyle == AppThemeStyle.WARM_CREAM -> CreamTerracotta
+        !isDark -> CreamTerracotta
         else -> moodAccentColor ?: MoodRadGold
     }
     val targetSecondary = when {
         dynamicScheme != null -> dynamicScheme.secondary
-        themeStyle == AppThemeStyle.WARM_CREAM -> CreamSage
+        !isDark -> CreamSage
         else -> moodSecondaryColor ?: MoodRadCoral
     }
     val targetTertiary = when {
         dynamicScheme != null -> dynamicScheme.tertiary
-        themeStyle == AppThemeStyle.WARM_CREAM -> Color(0xFFD6A85E)
+        !isDark -> Color(0xFFD6A85E)
         else -> MoodGoodMint
     }
 
@@ -252,6 +277,7 @@ fun CosmicDiaryTheme(
             glassFillStrong = dynamicScheme.surfaceContainerHighest.copy(alpha = 0.80f),
             textPrimary = dynamicScheme.onBackground,
             textSecondary = dynamicScheme.onSurfaceVariant,
+            textMuted = dynamicScheme.onSurfaceVariant.copy(alpha = 0.80f),
             onAccent = dynamicScheme.onPrimary,
             secondaryAccent = dynamicScheme.secondary,
             orbPrimary = moodAccentColor ?: dynamicScheme.primary,
@@ -269,6 +295,7 @@ fun CosmicDiaryTheme(
             glassFillStrong = Color.White.copy(alpha = 0.88f),
             textPrimary = dynamicScheme.onBackground,
             textSecondary = dynamicScheme.onSurfaceVariant,
+            textMuted = dynamicScheme.onSurfaceVariant.copy(alpha = 0.80f),
             onAccent = dynamicScheme.onPrimary,
             secondaryAccent = dynamicScheme.secondary,
             orbPrimary = moodAccentColor ?: dynamicScheme.primary,
@@ -276,13 +303,15 @@ fun CosmicDiaryTheme(
             orbTertiary = dynamicScheme.tertiary,
             orbAlpha = 0.34f
         )
-        themeStyle == AppThemeStyle.WARM_CREAM -> WarmCreamPalette.copy(
+        !isDark -> WarmCreamPalette.copy(
+            style = themeStyle,
             orbPrimary = moodAccentColor ?: CreamTerracotta,
             orbSecondary = moodSecondaryColor ?: CreamSage,
             orbTertiary = Color(0xFFF3DEC0),
             orbAlpha = if (moodAccentColor != null) 0.28f else 0.46f
         )
         else -> AmoledDarkPalette.copy(
+            style = themeStyle,
             orbPrimary = moodAccentColor ?: MoodRadCoral,
             orbSecondary = moodSecondaryColor ?: MoodBadPurple,
             orbTertiary = if (moodAccentColor != null) moodAccentColor else MoodGoodMint,
@@ -308,6 +337,9 @@ fun CosmicDiaryTheme(
     val primary by animateColorAsState(targetPrimary, animSpec, label = "primary")
     val secondary by animateColorAsState(targetSecondary, animSpec, label = "secondary")
     val tertiary by animateColorAsState(targetTertiary, animSpec, label = "tertiary")
+    val statusGreen by animateColorAsState(targetBase.statusGreen, animSpec, label = "statusGreen")
+    val onStatusGreen by animateColorAsState(targetBase.onStatusGreen, animSpec, label = "onStatusGreen")
+    val statusGreenContainer by animateColorAsState(targetBase.statusGreenContainer, animSpec, label = "statusGreenCont")
     val orbPrimary by animateColorAsState(targetBase.orbPrimary, tween(650), label = "orb1")
     val orbSecondary by animateColorAsState(targetBase.orbSecondary, tween(650), label = "orb2")
     val orbTertiary by animateColorAsState(targetBase.orbTertiary, tween(650), label = "orb3")
@@ -330,7 +362,10 @@ fun CosmicDiaryTheme(
         secondaryAccent = secondary,
         orbPrimary = orbPrimary,
         orbSecondary = orbSecondary,
-        orbTertiary = orbTertiary
+        orbTertiary = orbTertiary,
+        statusGreen = statusGreen,
+        onStatusGreen = onStatusGreen,
+        statusGreenContainer = statusGreenContainer
     )
 
     val colorScheme = (dynamicScheme ?: if (isDark) {
@@ -356,7 +391,7 @@ fun CosmicDiaryTheme(
             secondary = secondary,
             onSecondary = onAccent,
             tertiary = tertiary,
-            onTertiary = Color.White,
+            onTertiary = CreamEspresso,
             background = bg,
             onBackground = textPrimary,
             surface = surface,
@@ -369,7 +404,9 @@ fun CosmicDiaryTheme(
         primary = primary,
         onPrimary = onAccent,
         secondary = secondary,
+        onSecondary = dynamicScheme?.onSecondary ?: onAccent,
         tertiary = tertiary,
+        onTertiary = dynamicScheme?.onTertiary ?: if (isDark) AmoledBackground else CreamEspresso,
         background = bg,
         surface = surface,
         onBackground = textPrimary,

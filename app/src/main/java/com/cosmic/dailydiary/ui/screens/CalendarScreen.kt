@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cosmic.dailydiary.data.ActivityEntity
@@ -43,14 +46,17 @@ import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.ui.components.EntryCard
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
+import com.cosmic.dailydiary.ui.components.rememberCurrentDate
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
+import com.cosmic.dailydiary.ui.theme.MoodOnColor
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(
     displayedMonth: YearMonth,
@@ -66,12 +72,16 @@ fun CalendarScreen(
 ) {
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
+    val today = rememberCurrentDate()
     val activityMap = remember(activities) { activities.associateBy { it.key } }
     val entriesByDate = remember(entries) { entries.groupBy { it.date } }
     val filteredEntries = remember(entries, selectedDate) {
         if (selectedDate == null) entries else entries.filter { it.date == selectedDate.toString() }
     }
-    val monthLabel = "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${displayedMonth.year}"
+    val monthLabel = remember(displayedMonth) {
+        "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${displayedMonth.year}"
+    }
+    val selectedDateFormatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy") }
 
     LazyColumn(
         modifier = modifier
@@ -112,7 +122,11 @@ fun CalendarScreen(
                     Text(
                         text = monthLabel,
                         style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = onNextMonth) {
                         Icon(
@@ -140,7 +154,6 @@ fun CalendarScreen(
                 val daysInMonth = displayedMonth.lengthOfMonth()
                 val totalCells = leadingEmpty + daysInMonth
                 val rows = (totalCells + 6) / 7
-                val today = LocalDate.now()
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (row in 0 until rows) {
@@ -164,7 +177,7 @@ fun CalendarScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .background(avgMood?.color ?: palette.glassChipFill)
                                             .border(
                                                 width = when {
@@ -178,20 +191,26 @@ fun CalendarScreen(
                                                     avgMood != null -> Color.White.copy(alpha = 0.35f)
                                                     else -> palette.borderSubtle
                                                 },
-                                                shape = RoundedCornerShape(14.dp)
+                                                shape = RoundedCornerShape(12.dp)
                                             )
                                             .clickable { onSelectDate(date) },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
                                             Text(
                                                 text = dayNumber.toString(),
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontSize = 12.sp,
+                                                lineHeight = 13.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 fontWeight = if (avgMood != null || isToday || isSelected) {
                                                     FontWeight.Bold
                                                 } else FontWeight.Normal,
                                                 color = when {
-                                                    avgMood != null -> Color(0xFF121218)
+                                                    avgMood != null -> MoodOnColor
                                                     isToday -> accent
                                                     else -> palette.textSecondary
                                                 }
@@ -201,15 +220,17 @@ fun CalendarScreen(
                                                     modifier = Modifier
                                                         .padding(top = 1.dp)
                                                         .clip(CircleShape)
-                                                        .background(Color(0xFF121218).copy(alpha = 0.72f))
-                                                        .padding(horizontal = 4.dp)
+                                                        .background(MoodOnColor.copy(alpha = 0.85f))
+                                                        .padding(horizontal = 4.dp, vertical = 1.dp)
                                                 ) {
                                                     Text(
                                                         text = "${dayEntries.size}",
-                                                        fontSize = 9.sp,
+                                                        fontSize = 8.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         color = Color.White,
-                                                        lineHeight = 10.sp
+                                                        lineHeight = 9.sp,
+                                                        maxLines = 1,
+                                                        softWrap = false
                                                     )
                                                 }
                                             }
@@ -223,12 +244,13 @@ fun CalendarScreen(
                     }
                 }
 
-                // Compact mood legend
-                Row(
+                // Compact mood legend (wraps gracefully on narrow screens / large fonts)
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Mood.entries.forEach { mood ->
                         Row(
@@ -244,7 +266,9 @@ fun CalendarScreen(
                             Text(
                                 text = mood.label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = palette.textMuted
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -260,12 +284,17 @@ fun CalendarScreen(
             ) {
                 Text(
                     text = if (selectedDate != null) {
-                        selectedDate.format(DateTimeFormatter.ofPattern("MMM d, yyyy")) + " (${filteredEntries.size})"
+                        selectedDate.format(selectedDateFormatter) + " (${filteredEntries.size})"
                     } else {
                         "All Entries (${filteredEntries.size})"
                     },
                     style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
                 if (selectedDate != null) {
                     GlassPillSurface(onClick = { onSelectDate(null) }) {
@@ -283,7 +312,9 @@ fun CalendarScreen(
                             Text(
                                 text = "Show all",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = palette.textPrimary
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
