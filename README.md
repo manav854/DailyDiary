@@ -1,11 +1,14 @@
 # DailyDiary
 
-**DailyDiary** (`v1.1.0`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio-style quick mood & activity check-ins with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, and Khatabook-style Auto Backup + Google Drive SAF sync.
+**DailyDiary** (`v1.1.2`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio-style quick mood & activity check-ins with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, and Khatabook-style Auto Backup + Google Drive SAF sync.
 
 ## Download
 Install the latest signed `app-release.apk` directly from the [GitHub Releases](../../releases) page.
 
-## What's New in v1.1.0
+## What's New in v1.1.2
+- Full QA & bug-fix pass: hardened Room migrations (removed destructive fallback), atomic backups + SAF I/O safety (10 MB cap, cancellation-safe), salted `PBKDF2WithHmacSHA256` PIN hashing, monochrome notification icon & reboot/time-change rescheduling, WCAG AA contrast across all 3 themes (including API 26–30 light fallback), 360dp layout fixes, and 50 JVM unit tests.
+
+## Highlights from v1.1.x
 - **3-Way Theme Switcher** (quick-toggle pill in the Home header + full selector in Settings, persisted locally with smooth animated transitions):
   - **Warm Cream Minimal**: Soft warm paper `#FBF8F1`, off-white frosted cards (`#FFFFFF` at 70%), deep espresso text (`#231F20`), muted terracotta & sage accents.
   - **Deep AMOLED Dark**: True black `#000000`, dark frosted glass cards (`#16161C` at 45%), crisp white text, vibrant glowing accents.

@@ -1130,7 +1130,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "DailyDiary v1.1.1 · Glass UI · Auto-Backup",
+            text = "DailyDiary v1.1.2 · Glass UI · Auto-Backup",
             style = MaterialTheme.typography.labelMedium,
             color = palette.textMuted,
             modifier = Modifier
