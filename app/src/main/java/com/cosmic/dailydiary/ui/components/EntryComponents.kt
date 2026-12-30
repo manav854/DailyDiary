@@ -10,12 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -28,8 +26,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -48,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,15 +54,9 @@ import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.DefaultActivities
 import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.ui.DiaryViewModel
-import com.cosmic.dailydiary.ui.theme.AmoledBackground
-import com.cosmic.dailydiary.ui.theme.CardElevated
-import com.cosmic.dailydiary.ui.theme.CardSurface
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
+import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
-import com.cosmic.dailydiary.ui.theme.SubtleBorder
-import com.cosmic.dailydiary.ui.theme.TextMuted
-import com.cosmic.dailydiary.ui.theme.TextPrimary
-import com.cosmic.dailydiary.ui.theme.TextSecondary
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -80,6 +71,7 @@ fun EntryCard(
     modifier: Modifier = Modifier
 ) {
     val mood = entry.mood
+    val palette = LocalDiaryPalette.current
     var confirmDelete by remember { mutableStateOf(false) }
 
     val displayDate = runCatching {
@@ -87,161 +79,154 @@ fun EntryCard(
     }.getOrDefault(entry.date)
     val displayTime = DiaryViewModel.formatTimestamp(entry.createdAt)
 
-    Card(
-        modifier = modifier.fillMaxWidth(),
+    GlassCard(
+        modifier = modifier,
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        border = BorderStroke(1.dp, mood.color.copy(alpha = 0.35f))
+        accentTint = mood.color,
+        contentPadding = 16.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(mood.color.copy(alpha = if (palette.isDark) 0.22f else 0.16f))
+                        .border(1.5.dp, mood.color, CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(mood.color.copy(alpha = 0.18f))
-                            .border(1.5.dp, mood.color, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = mood.icon,
-                            contentDescription = mood.label,
-                            tint = mood.color,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = mood.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = mood.color,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "• ${mood.cosmicTag}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextMuted
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (showDate) {
-                                Text(
-                                    text = "$displayDate ·",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextSecondary
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.AccessTime,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = displayTime,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { onEdit(entry) },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit entry",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { confirmDelete = true },
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Delete entry",
-                            tint = MoodAwfulCrimson.copy(alpha = 0.8f),
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                }
-            }
-
-            if (entry.activityKeys.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    entry.activityKeys.forEach { key ->
-                        val act = activityMap[key]
-                        val emoji = act?.emoji ?: "⭐"
-                        val label = act?.label ?: key.lowercase().replaceFirstChar { it.uppercase() }
-                        Surface(
-                            color = CardElevated,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(0.5.dp, SubtleBorder)
-                        ) {
-                            Text(
-                                text = "$emoji $label",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextPrimary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (entry.note.isNotBlank()) {
-                if (entry.prompt.isNotBlank()) {
-                    Text(
-                        text = entry.prompt,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextMuted,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        imageVector = mood.icon,
+                        contentDescription = mood.label,
+                        tint = mood.color,
+                        modifier = Modifier.size(26.dp)
                     )
                 }
+                Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = mood.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = mood.color,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "• ${mood.cosmicTag}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textMuted
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (showDate) {
+                            Text(
+                                text = "$displayDate ·",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.AccessTime,
+                            contentDescription = null,
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = displayTime,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textSecondary
+                        )
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { onEdit(entry) },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Edit entry",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Delete entry",
+                        tint = MoodAwfulCrimson.copy(alpha = 0.85f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+
+        if (entry.activityKeys.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                entry.activityKeys.forEach { key ->
+                    val act = activityMap[key]
+                    val emoji = act?.emoji ?: "⭐"
+                    val label = act?.label ?: key.lowercase().replaceFirstChar { it.uppercase() }
+                    Surface(
+                        color = palette.glassChipFill,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.5.dp, palette.borderSubtle)
+                    ) {
+                        Text(
+                            text = "$emoji $label",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (entry.note.isNotBlank()) {
+            if (entry.prompt.isNotBlank()) {
                 Text(
-                    text = entry.note,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextPrimary
+                    text = entry.prompt,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Text(
+                text = entry.note,
+                style = MaterialTheme.typography.bodyLarge,
+                color = palette.textPrimary
+            )
         }
     }
 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            containerColor = CardSurface,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
             title = { Text("Delete this entry?", fontWeight = FontWeight.Bold) },
             text = { Text("This moment from $displayDate at $displayTime will be permanently removed.") },
             confirmButton = {
@@ -252,7 +237,7 @@ fun EntryCard(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MoodAwfulCrimson,
-                        contentColor = TextPrimary
+                        contentColor = Color.White
                     )
                 ) {
                     Text("Delete")
@@ -260,7 +245,7 @@ fun EntryCard(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = palette.textSecondary)
                 }
             }
         )
@@ -274,15 +259,16 @@ fun AddActivityDialog(
     onAdd: (label: String, emoji: String, category: ActivityCategory) -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
     var name by remember { mutableStateOf("") }
     var selectedEmoji by remember { mutableStateOf("⭐") }
     var selectedCategory by remember { mutableStateOf(ActivityCategory.HOBBIES) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardSurface,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
         title = {
             Text(
                 text = "New Custom Activity",
@@ -299,7 +285,7 @@ fun AddActivityDialog(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(CardElevated)
+                            .background(palette.surfaceElevated)
                             .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -313,14 +299,14 @@ fun AddActivityDialog(
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = accent,
-                            unfocusedBorderColor = SubtleBorder,
-                            focusedContainerColor = CardElevated,
-                            unfocusedContainerColor = CardElevated,
+                            unfocusedBorderColor = palette.borderSubtle,
+                            focusedContainerColor = palette.surfaceElevated,
+                            unfocusedContainerColor = palette.surfaceElevated,
                             cursorColor = accent,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
                             focusedLabelColor = accent,
-                            unfocusedLabelColor = TextSecondary
+                            unfocusedLabelColor = palette.textSecondary
                         ),
                         modifier = Modifier.weight(1f)
                     )
@@ -329,7 +315,7 @@ fun AddActivityDialog(
                 Text(
                     text = "GROUP",
                     style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
+                    color = palette.textSecondary
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -342,15 +328,15 @@ fun AddActivityDialog(
                             onClick = { selectedCategory = cat },
                             label = { Text("${cat.emoji} ${cat.label}") },
                             colors = FilterChipDefaults.filterChipColors(
-                                containerColor = CardElevated,
-                                labelColor = TextPrimary,
+                                containerColor = palette.surfaceElevated,
+                                labelColor = palette.textPrimary,
                                 selectedContainerColor = accent,
-                                selectedLabelColor = AmoledBackground
+                                selectedLabelColor = palette.onAccent
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
-                                borderColor = SubtleBorder,
+                                borderColor = palette.borderSubtle,
                                 selectedBorderColor = accent
                             )
                         )
@@ -360,7 +346,7 @@ fun AddActivityDialog(
                 Text(
                     text = "PICK AN ICON",
                     style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
+                    color = palette.textSecondary
                 )
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(8),
@@ -374,10 +360,12 @@ fun AddActivityDialog(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (isChosen) accent.copy(alpha = 0.25f) else CardElevated)
+                                .background(
+                                    if (isChosen) accent.copy(alpha = 0.25f) else palette.surfaceElevated
+                                )
                                 .border(
                                     width = if (isChosen) 1.5.dp else 0.dp,
-                                    color = if (isChosen) accent else CardElevated,
+                                    color = if (isChosen) accent else Color.Transparent,
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable { selectedEmoji = emoji },
@@ -398,7 +386,7 @@ fun AddActivityDialog(
                 enabled = name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accent,
-                    contentColor = AmoledBackground
+                    contentColor = palette.onAccent
                 )
             ) {
                 Text("Add Activity")
@@ -406,7 +394,7 @@ fun AddActivityDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+                Text("Cancel", color = palette.textSecondary)
             }
         }
     )

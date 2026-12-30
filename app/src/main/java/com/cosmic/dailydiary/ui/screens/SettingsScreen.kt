@@ -1,14 +1,17 @@
 package com.cosmic.dailydiary.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,9 +22,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,18 +32,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,26 +68,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
+import com.cosmic.dailydiary.data.AppThemeStyle
 import com.cosmic.dailydiary.data.PreferencesManager
+import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.notifications.ReminderScheduler
+import com.cosmic.dailydiary.ui.BackupStatus
 import com.cosmic.dailydiary.ui.components.AddActivityDialog
+import com.cosmic.dailydiary.ui.components.AutoBackupStatusPill
+import com.cosmic.dailydiary.ui.components.GlassCard
+import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.theme.AmoledBackground
-import com.cosmic.dailydiary.ui.theme.CardElevated
-import com.cosmic.dailydiary.ui.theme.CardSurface
+import com.cosmic.dailydiary.ui.theme.CreamBackground
+import com.cosmic.dailydiary.ui.theme.CreamTerracotta
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
+import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
-import com.cosmic.dailydiary.ui.theme.MoodGoodMint
-import com.cosmic.dailydiary.ui.theme.SubtleBorder
-import com.cosmic.dailydiary.ui.theme.TextMuted
-import com.cosmic.dailydiary.ui.theme.TextPrimary
-import com.cosmic.dailydiary.ui.theme.TextSecondary
+import com.cosmic.dailydiary.ui.theme.MoodRadCoral
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.Locale
@@ -91,6 +103,15 @@ import java.util.Locale
 fun SettingsScreen(
     preferences: PreferencesManager,
     activities: List<ActivityEntity>,
+    themeStyle: AppThemeStyle,
+    themeMode: ThemeMode,
+    backupStatus: BackupStatus,
+    onThemeStyleChange: (AppThemeStyle) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onAutoBackupChange: (Boolean) -> Unit,
+    onRunBackupNow: () -> Unit,
+    onRestoreLocalBackup: suspend () -> Result<Pair<Int, Int>>,
+    onExternalBackupSaved: () -> Unit,
     onAddActivity: (String, String, ActivityCategory) -> Unit,
     onDeleteActivity: (ActivityEntity) -> Unit,
     onExportJson: suspend () -> String,
@@ -98,8 +119,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
     val scrollState = rememberScrollState()
 
     var reminderEnabled by remember { mutableStateOf(preferences.reminderEnabled) }
@@ -128,39 +151,52 @@ fun SettingsScreen(
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                runCatching {
-                    val json = onExportJson()
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
+    // SAF ACTION_CREATE_DOCUMENT — save directly to Google Drive or any folder
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data
+            if (uri != null) {
+                scope.launch {
+                    runCatching {
+                        val json = onExportJson()
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        } ?: context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        } ?: error("Unable to open output stream")
+                    }.onSuccess {
+                        onExternalBackupSaved()
+                        statusMessage = "Backup saved to Google Drive / selected location!"
+                    }.onFailure {
+                        statusMessage = "Backup failed: ${it.localizedMessage}"
                     }
-                }.onSuccess {
-                    statusMessage = "Backup exported successfully!"
-                }.onFailure {
-                    statusMessage = "Export failed: ${it.localizedMessage}"
                 }
             }
         }
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                runCatching {
-                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText()
-                    } ?: error("Empty file")
-                    onImportJson(text).getOrThrow()
-                }.onSuccess { (entryCount, activityCount) ->
-                    statusMessage = "Restored $entryCount entries & $activityCount activities!"
-                }.onFailure {
-                    statusMessage = "Import failed: invalid backup JSON"
+    // SAF ACTION_OPEN_DOCUMENT — pick JSON backup directly from Google Drive
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data
+            if (uri != null) {
+                scope.launch {
+                    runCatching {
+                        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                            it.readText()
+                        } ?: error("Empty file")
+                        onImportJson(text).getOrThrow()
+                    }.onSuccess { (entryCount, activityCount) ->
+                        statusMessage = "Restored $entryCount new entries & synced $activityCount activities!"
+                    }.onFailure {
+                        statusMessage = "Restore failed: invalid backup JSON"
+                    }
                 }
             }
         }
@@ -171,12 +207,12 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(AmoledBackground)
             .verticalScroll(scrollState)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .statusBarsPadding()
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 text = "PREFERENCES",
                 style = MaterialTheme.typography.labelMedium,
@@ -184,15 +220,20 @@ fun SettingsScreen(
             )
             Text(
                 text = "Settings",
-                style = MaterialTheme.typography.displaySmall
+                style = MaterialTheme.typography.displaySmall,
+                color = palette.textPrimary
+            )
+            AutoBackupStatusPill(
+                status = backupStatus,
+                compact = false
             )
         }
 
         AnimatedVisibility(visible = statusMessage != null) {
             Surface(
-                color = MoodGoodMint.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, MoodGoodMint.copy(alpha = 0.45f)),
+                color = palette.statusGreenContainer,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, palette.statusGreen.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -208,13 +249,13 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = MoodGoodMint,
+                            tint = palette.statusGreen,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = statusMessage.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
+                            color = palette.textPrimary
                         )
                     }
                     IconButton(
@@ -224,7 +265,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Dismiss",
-                            tint = TextMuted,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -232,337 +273,551 @@ fun SettingsScreen(
             }
         }
 
-        // Daily Reminder Card
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = CardSurface),
-            border = BorderStroke(1.dp, SubtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Full 3-Way Theme Switcher Card
+        GlassCard(shape = RoundedCornerShape(28.dp), accentTint = accent) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        "App Theme",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        "Saved automatically · smooth transitions",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppThemeStyle.entries.forEach { option ->
+                    val selected = themeStyle == option
+                    val (previewBg, previewAccent, icon) = when (option) {
+                        AppThemeStyle.WARM_CREAM -> Triple(CreamBackground, CreamTerracotta, Icons.Rounded.LightMode)
+                        AppThemeStyle.AMOLED_DARK -> Triple(AmoledBackground, MoodRadCoral, Icons.Rounded.DarkMode)
+                        AppThemeStyle.MATERIAL_YOU -> Triple(palette.surfaceElevated, accent, Icons.Rounded.AutoAwesome)
+                    }
+
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (selected) accent.copy(alpha = if (palette.isDark) 0.18f else 0.12f)
+                                else palette.glassChipFill
+                            )
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) accent else palette.borderSubtle,
+                                shape = RoundedCornerShape(18.dp)
+                            )
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onThemeStyleChange(option)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.16f)),
+                                .background(previewBg)
+                                .border(2.dp, previewAccent, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
+                                imageVector = icon,
                                 contentDescription = null,
+                                tint = previewAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = option.displayName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                            )
+                            Text(
+                                text = option.subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Selected",
                                 tint = accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column {
-                            Text("Daily Reminder", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = if (reminderEnabled) "Every day at ${formatTime(reminderHour, reminderMinute)}" else "Off",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = themeStyle == AppThemeStyle.MATERIAL_YOU) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            "WALLPAPER BRIGHTNESS"
+                        } else {
+                            "BRIGHTNESS (ANDROID 12+ NEEDED FOR DYNAMIC COLORS)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textMuted
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.glassChipFill)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ThemeMode.entries.forEach { mode ->
+                            val selected = themeMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) accent else Color.Transparent)
+                                    .clickable {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        onThemeModeChange(mode)
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) palette.onAccent else palette.textSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
-                    Switch(
-                        checked = reminderEnabled,
-                        onCheckedChange = { enabled ->
-                            if (enabled) {
-                                val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.POST_NOTIFICATIONS
-                                    ) != PackageManager.PERMISSION_GRANTED
-                                if (needsPermission) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    reminderEnabled = true
-                                    preferences.reminderEnabled = true
-                                    ReminderScheduler.scheduleDaily(context, reminderHour, reminderMinute)
-                                    statusMessage = "Reminder set for ${formatTime(reminderHour, reminderMinute)}"
-                                }
-                            } else {
-                                reminderEnabled = false
-                                preferences.reminderEnabled = false
-                                ReminderScheduler.cancel(context)
-                                statusMessage = "Daily reminder turned off"
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = AmoledBackground,
-                            checkedTrackColor = accent,
-                            uncheckedThumbColor = TextSecondary,
-                            uncheckedTrackColor = CardElevated
-                        )
+                }
+            }
+        }
+
+        // Khatabook-style Auto Backup + Google Drive SAF Card
+        GlassCard(shape = RoundedCornerShape(28.dp), accentTint = palette.statusGreen) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Google Drive & Auto-Backup",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = "Android Auto Backup for Room DB + silent local JSON backup on every save",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
                     )
                 }
+                Switch(
+                    checked = backupStatus.autoBackupEnabled,
+                    onCheckedChange = { enabled ->
+                        onAutoBackupChange(enabled)
+                        statusMessage = if (enabled) {
+                            "Auto-Backup enabled & updated!"
+                        } else {
+                            "Auto-Backup paused"
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = palette.statusGreen,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.glassChipFill
+                    )
+                )
+            }
 
-                if (reminderEnabled) {
-                    OutlinedButton(
-                        onClick = { showTimeDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, SubtleBorder),
-                        modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            onRestoreLocalBackup()
+                                .onSuccess { (entryCount, activityCount) ->
+                                    statusMessage = if (entryCount == 0) {
+                                        "Everything is already up to date!"
+                                    } else {
+                                        "Restored $entryCount entries & $activityCount activities!"
+                                    }
+                                }
+                                .onFailure {
+                                    statusMessage = it.localizedMessage ?: "No local backup found yet"
+                                }
+                        }
+                    },
+                    enabled = backupStatus.hasLocalBackupFile,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.statusGreen,
+                        contentColor = Color.White,
+                        disabledContainerColor = palette.glassChipFill,
+                        disabledContentColor = palette.textMuted
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Restore Backup", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onRunBackupNow()
+                        statusMessage = "Local backup refreshed & Google sync queued!"
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, palette.borderSubtle)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Sync,
+                        contentDescription = "Back up now",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Google Drive SAF buttons
+            Button(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, "DailyDiary_backup_${LocalDate.now()}.json")
+                        putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                    }
+                    createDocumentLauncher.launch(intent)
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = palette.onAccent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudUpload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Backup to Google Drive", fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf("application/json", "text/plain", "application/octet-stream")
+                        )
+                        putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                    }
+                    openDocumentLauncher.launch(intent)
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Restore,
+                    contentDescription = null,
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Restore from Google Drive", color = palette.textPrimary)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        val json = onExportJson()
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
+                            putExtra(Intent.EXTRA_TEXT, json)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share JSON Backup"))
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = null,
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Share Backup JSON", color = palette.textPrimary)
+            }
+        }
+
+        // Daily Reminder Card
+        GlassCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Change Time (${formatTime(reminderHour, reminderMinute)})",
-                            color = TextPrimary
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
+                    Column {
+                        Text(
+                            "Daily Reminder",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = if (reminderEnabled) "Every day at ${formatTime(reminderHour, reminderMinute)}" else "Off",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary
+                        )
+                    }
+                }
+                Switch(
+                    checked = reminderEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            if (needsPermission) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                reminderEnabled = true
+                                preferences.reminderEnabled = true
+                                ReminderScheduler.scheduleDaily(context, reminderHour, reminderMinute)
+                                statusMessage = "Reminder set for ${formatTime(reminderHour, reminderMinute)}"
+                            }
+                        } else {
+                            reminderEnabled = false
+                            preferences.reminderEnabled = false
+                            ReminderScheduler.cancel(context)
+                            statusMessage = "Daily reminder turned off"
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.glassChipFill
+                    )
+                )
+            }
+
+            if (reminderEnabled) {
+                OutlinedButton(
+                    onClick = { showTimeDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Change Time (${formatTime(reminderHour, reminderMinute)})",
+                        color = palette.textPrimary
+                    )
                 }
             }
         }
 
         // PIN Lock Card
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = CardSurface),
-            border = BorderStroke(1.dp, SubtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        GlassCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column {
-                            Text("4-Digit PIN Lock", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = if (pinEnabled) "Protected with hashed PIN" else "Optional privacy lock",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = pinEnabled,
-                        onCheckedChange = { enabled ->
-                            if (enabled) {
-                                showSetPinDialog = true
-                            } else {
-                                preferences.clearPin()
-                                pinEnabled = false
-                                statusMessage = "PIN lock disabled"
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = AmoledBackground,
-                            checkedTrackColor = accent,
-                            uncheckedThumbColor = TextSecondary,
-                            uncheckedTrackColor = CardElevated
-                        )
-                    )
-                }
-
-                if (pinEnabled) {
-                    OutlinedButton(
-                        onClick = { showSetPinDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, SubtleBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Change PIN", color = TextPrimary)
-                    }
-                }
-            }
-        }
-
-        // JSON Export / Backup / Restore Card
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = CardSurface),
-            border = BorderStroke(1.dp, SubtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Backup & Export (JSON)", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    text = "Everything stays 100% offline on your phone. Save or restore a JSON backup anytime.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            exportLauncher.launch("cosmic_diary_backup_${LocalDate.now()}.json")
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = AmoledBackground
-                        ),
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Download,
+                            imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Export JSON")
                     }
-                    OutlinedButton(
-                        onClick = {
-                            importLauncher.launch(arrayOf("application/json", "text/*"))
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, SubtleBorder),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Upload,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(18.dp)
+                    Column {
+                        Text(
+                            "4-Digit PIN Lock",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import", color = TextPrimary)
+                        Text(
+                            text = if (pinEnabled) "Protected with hashed PIN" else "Optional privacy lock",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary
+                        )
                     }
                 }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            val json = onExportJson()
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/json"
-                                putExtra(Intent.EXTRA_SUBJECT, "Cosmic Daily Diary Backup (${LocalDate.now()})")
-                                putExtra(Intent.EXTRA_TEXT, json)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share JSON Backup"))
+                Switch(
+                    checked = pinEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            showSetPinDialog = true
+                        } else {
+                            preferences.clearPin()
+                            pinEnabled = false
+                            statusMessage = "PIN lock disabled"
                         }
                     },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.glassChipFill
+                    )
+                )
+            }
+
+            if (pinEnabled) {
+                OutlinedButton(
+                    onClick = { showSetPinDialog = true },
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, SubtleBorder),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share Backup JSON", color = TextPrimary)
+                    Text("Change PIN", color = palette.textPrimary)
                 }
             }
         }
 
         // Custom Activities Manager Card
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = CardSurface),
-            border = BorderStroke(1.dp, SubtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        GlassCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Text(
+                    "Custom Activities",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary
+                )
+                GlassPillSurface(
+                    accentTint = accent,
+                    onClick = { showAddActivityDialog = true }
                 ) {
-                    Text("Custom Activities", style = MaterialTheme.typography.titleLarge)
-                    Surface(
-                        color = accent.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.clickable { showAddActivityDialog = true }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text("Add", style = MaterialTheme.typography.labelMedium, color = accent)
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text("Add", style = MaterialTheme.typography.labelMedium, color = accent)
                     }
                 }
+            }
 
-                if (customActivities.isEmpty()) {
-                    Text(
-                        text = "No custom activities yet. Add your own emojis and groups!",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextMuted
-                    )
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        customActivities.forEach { act ->
-                            Surface(
-                                color = CardElevated,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, SubtleBorder)
+            if (customActivities.isEmpty()) {
+                Text(
+                    text = "No custom activities yet. Add your own emojis and groups!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textMuted
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    customActivities.forEach { act ->
+                        GlassPillSurface(shape = RoundedCornerShape(14.dp)) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "${act.emoji} ${act.label}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextPrimary
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Delete ${act.label}",
-                                        tint = MoodAwfulCrimson,
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable { onDeleteActivity(act) }
-                                    )
-                                }
+                                Text(
+                                    text = "${act.emoji} ${act.label}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textPrimary
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Delete ${act.label}",
+                                    tint = MoodAwfulCrimson,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { onDeleteActivity(act) }
+                                )
                             }
                         }
                     }
@@ -571,15 +826,13 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "Cosmic Daily Diary v2.0 · Offline-first Room DB",
+            text = "DailyDiary v1.1.0 · Glass UI · Auto-Backup",
             style = MaterialTheme.typography.labelMedium,
-            color = TextMuted,
+            color = palette.textMuted,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .padding(vertical = 8.dp)
         )
-
-        Spacer(modifier = Modifier.height(10.dp))
     }
 
     if (showAddActivityDialog) {
@@ -627,13 +880,14 @@ private fun ReminderTimeDialog(
     onConfirm: (Int, Int) -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
     var hour by remember { mutableIntStateOf(initialHour) }
     var minute by remember { mutableIntStateOf(initialMinute) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardSurface,
-        titleContentColor = TextPrimary,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
         title = { Text("Reminder Time", style = MaterialTheme.typography.titleLarge) },
         text = {
             Row(
@@ -645,16 +899,18 @@ private fun ReminderTimeDialog(
                     TextButton(onClick = { hour = (hour + 1) % 24 }) { Text("▲", fontSize = 20.sp, color = accent) }
                     Text(
                         text = String.format(Locale.getDefault(), "%02d", hour),
-                        style = MaterialTheme.typography.displaySmall
+                        style = MaterialTheme.typography.displaySmall,
+                        color = palette.textPrimary
                     )
                     TextButton(onClick = { hour = (hour + 23) % 24 }) { Text("▼", fontSize = 20.sp, color = accent) }
                 }
-                Text(":", style = MaterialTheme.typography.displaySmall, color = TextMuted)
+                Text(":", style = MaterialTheme.typography.displaySmall, color = palette.textMuted)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     TextButton(onClick = { minute = (minute + 15) % 60 }) { Text("▲", fontSize = 20.sp, color = accent) }
                     Text(
                         text = String.format(Locale.getDefault(), "%02d", minute),
-                        style = MaterialTheme.typography.displaySmall
+                        style = MaterialTheme.typography.displaySmall,
+                        color = palette.textPrimary
                     )
                     TextButton(onClick = { minute = (minute + 45) % 60 }) { Text("▼", fontSize = 20.sp, color = accent) }
                 }
@@ -663,13 +919,13 @@ private fun ReminderTimeDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(hour, minute) },
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = AmoledBackground)
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = palette.onAccent)
             ) {
                 Text("Save Time")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
         }
     )
 }
@@ -680,14 +936,15 @@ private fun SetPinDialog(
     onSave: (String) -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     val valid = pin.length == 4 && pin == confirm
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardSurface,
-        titleContentColor = TextPrimary,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
         title = { Text("Set 4-Digit PIN", style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -699,9 +956,9 @@ private fun SetPinDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accent,
-                        unfocusedBorderColor = SubtleBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -713,9 +970,9 @@ private fun SetPinDialog(
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accent,
-                        unfocusedBorderColor = SubtleBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -732,13 +989,13 @@ private fun SetPinDialog(
             Button(
                 onClick = { onSave(pin) },
                 enabled = valid,
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = AmoledBackground)
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = palette.onAccent)
             ) {
                 Text("Enable PIN")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = palette.textSecondary) }
         }
     )
 }

@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.DailyDiary" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#121218</item>
-        <item name="android:navigationBarColor">#17171F</item>
-        <item name="android:windowBackground">#121218</item>
+    <style name="Theme.DailyDiary" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F4FA</item>
     </style>
 </resources>

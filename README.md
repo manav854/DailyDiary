@@ -1,45 +1,33 @@
 # DailyDiary
 
-**DailyDiary** is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio-style quick mood & activity check-ins with Kurzgesagt-inspired daily reflection prompts.
+**DailyDiary** (`v1.1.0`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio-style quick mood & activity check-ins with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, and Khatabook-style Auto Backup + Google Drive SAF sync.
 
 ## Download
 Install the latest signed `app-release.apk` directly from the [GitHub Releases](../../releases) page.
 
-## Features
-- **Quick Mood Check-ins (Multiple Entries/Day)**
-  - 5 expressive, bouncy mood buttons with dynamic theme tinting:
-    - **Rad** (Coral / Gold) · **Good** (Mint Green) · **Meh** (Sky Blue) · **Bad** (Warm Purple) · **Awful** (Crimson)
-  - Timestamped entries — log as many moments per day as you like, with full **Edit** and **Delete** support.
-- **Grouped & Custom Activities**
-  - Built-in activity chips organized into **Health**, **Social**, **Work**, and **Hobbies**.
-  - Create your own **custom activity chips** with emojis and assign them to any group.
-- **Kurzgesagt-Style Guided Reflection**
-  - 36 thoughtful curiosity, perspective, and gratitude prompts with an animated **Shuffle Prompt** button.
-- **Calendar & Timeline**
-  - Color-coded monthly mood calendar with multi-entry count badges and tap-to-filter date view.
-- **Stats & Insights**
-  - Current & longest daily streak counter and average mood summary.
-  - Smooth **Mood Trend Line Chart** (`7D` / `30D`).
-  - **Year in Pixels** & **Monthly Mood Heatmap** toggle.
-  - Animated mood breakdown bars with percentages.
-  - **Top Activities by Mood** insights & most logged activities.
-- **Settings & Privacy**
-  - **Daily Reminder** notifications with customizable time (survives device reboot).
-  - Optional **4-Digit PIN Lock** (SHA-256 hashed) with animated keypad screen.
-  - **JSON Export, Share & Import** offline backup and restore.
-  - **Custom Activities Manager**.
+## What's New in v1.1.0
+- **3-Way Theme Switcher** (quick-toggle pill in the Home header + full selector in Settings, persisted locally with smooth animated transitions):
+  - **Warm Cream Minimal**: Soft warm paper `#FBF8F1`, off-white frosted cards (`#FFFFFF` at 70%), deep espresso text (`#231F20`), muted terracotta & sage accents.
+  - **Deep AMOLED Dark**: True black `#000000`, dark frosted glass cards (`#16161C` at 45%), crisp white text, vibrant glowing accents.
+  - **Material You (Dynamic)**: Android 12+ `dynamicDarkColorScheme` / `dynamicLightColorScheme` from your wallpaper, with **System / Dark / Light** brightness modes.
+- **Visual Overhaul (Apple Frosted Glass & Dynamic Mood Aura)**:
+  - Slowly drifting blurred ambient color orbs behind the UI (`Modifier.blur` / `RenderEffect` on Android 12+ for silky 120Hz performance) shifting softly with your selected mood.
+  - Asymmetric frosted glass Bento cards (`24dp`–`28dp` rounded corners, translucent fills, crisp `1dp` light-catching gradient borders).
+  - Expressive editorial Hero Header (date + time-of-day greeting, glowing Streak Flame pill, Theme Switcher pill, green `Auto-Backup On` badge).
+  - Tactile 5-mood orb picker with bouncy spring animations (`Spring.DampingRatioMediumBouncy`) and subtle haptic feedback.
+  - Sleek floating frosted-glass pill dock with glowing active icons.
+- **Google Drive & Khatabook-Style Auto Backup**:
+  - **Android Auto Backup** (`allowBackup="true"`, `backup_rules.xml`, `data_extraction_rules.xml`) for Room database, preferences, and local backups.
+  - Silent local JSON snapshot updated automatically on every save/edit/delete, with a 1-tap **Restore Backup** button and live green status pill (`Auto-Backup On • Saved just now`).
+  - **Backup to Google Drive** and **Restore from Google Drive** buttons in Settings using Android's Storage Access Framework (`ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT`).
 
-## Design
-- Rich **AMOLED dark charcoal** background (`#121218`) with warm elevated cards (`#1E1E28`), rounded corners, subtle borders, and smooth Jetpack Compose animations.
-- 100% offline local storage using Room SQLite database—your entries stay private on your device.
+## Core Features
+- Multiple timestamped entries per day with **Edit** and **Delete**.
+- Built-in grouped activities (**Health**, **Social**, **Work**, **Hobbies**) + **custom activity chips** with emojis.
+- 36 Kurzgesagt-style guided reflection prompts with animated **Shuffle**.
+- Color-coded monthly mood **Calendar** with multi-entry count badges & tap-to-filter view.
+- **Stats & Insights**: Streak counters, smooth `7D`/`30D` Mood Trend Line Chart, Year in Pixels / Monthly Heatmap toggle, animated mood breakdown bars, and Top Activities by Mood.
+- **Privacy & Reminders**: Daily notification reminders (surviving reboot), optional SHA-256 hashed 4-digit PIN lock, and JSON Share/Export/Restore.
 
-## Builds & Releases
-- **Debug CI** (`.github/workflows/build-apk.yml`): Builds `app-debug.apk` on every push to `main`.
-- **Signed Releases** (`.github/workflows/release.yml`): Pushing a version tag like `v1.0.0` (or triggering manually via *Actions → Release Signed APK*) builds a signed `app-release.apk` and automatically publishes a GitHub Release with the APK attached.
-  - *Optional:* Add repository secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) to sign with your permanent keystore. If not configured, the workflow auto-generates a release keystore so builds work out of the box.
-
-## Build Locally
-```bash
-./gradlew assembleDebug
-```
-The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+## Releases
+Pushing a version tag like `v1.1.0` (or triggering *Actions → Release Signed APK*) runs `.github/workflows/release.yml`, builds a signed `app-release.apk`, and publishes a GitHub Release automatically.

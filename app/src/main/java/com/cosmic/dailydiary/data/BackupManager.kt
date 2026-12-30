@@ -1,24 +1,88 @@
 package com.cosmic.dailydiary.data
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 data class BackupPayload(
     val entries: List<DiaryEntry>,
-    val activities: List<ActivityEntity>
+    val activities: List<ActivityEntity>,
+    val exportedAt: Long = System.currentTimeMillis()
 )
 
 object BackupManager {
     private const val BACKUP_VERSION = 2
+    private const val AUTO_BACKUP_DIR = "backups"
+    private const val AUTO_BACKUP_FILENAME = "dailydiary_auto_backup.json"
+
+    fun getLocalAutoBackupFile(context: Context): File {
+        val dir = File(context.applicationContext.filesDir, AUTO_BACKUP_DIR)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return File(dir, AUTO_BACKUP_FILENAME)
+    }
+
+    fun hasLocalAutoBackup(context: Context): Boolean {
+        val file = File(File(context.applicationContext.filesDir, AUTO_BACKUP_DIR), AUTO_BACKUP_FILENAME)
+        return file.exists() && file.length() > 0L
+    }
+
+    fun saveLocalAutoBackup(
+        context: Context,
+        entries: List<DiaryEntry>,
+        activities: List<ActivityEntity>,
+        timestamp: Long = System.currentTimeMillis()
+    ): File {
+        val target = getLocalAutoBackupFile(context)
+        val tmp = File(target.parentFile, "$AUTO_BACKUP_FILENAME.tmp")
+        val json = exportToJson(entries, activities, timestamp)
+        tmp.writeText(json, Charsets.UTF_8)
+        if (target.exists()) {
+            target.delete()
+        }
+        if (!tmp.renameTo(target)) {
+            target.writeText(json, Charsets.UTF_8)
+            tmp.delete()
+        }
+        // Best-effort secondary copy in app-specific external files for easy manual access
+        runCatching {
+            val extDir = context.applicationContext.getExternalFilesDir(AUTO_BACKUP_DIR)
+            if (extDir != null) {
+                if (!extDir.exists()) extDir.mkdirs()
+                File(extDir, AUTO_BACKUP_FILENAME).writeText(json, Charsets.UTF_8)
+            }
+        }
+        // Notify Android Auto Backup (Google Account) that app data changed
+        runCatching {
+            android.app.backup.BackupManager(context.applicationContext).dataChanged()
+        }
+        return target
+    }
+
+    fun readLocalAutoBackup(context: Context): String? {
+        val primary = File(File(context.applicationContext.filesDir, AUTO_BACKUP_DIR), AUTO_BACKUP_FILENAME)
+        if (primary.exists() && primary.length() > 0L) {
+            return primary.readText(Charsets.UTF_8)
+        }
+        val extFile = context.applicationContext.getExternalFilesDir(AUTO_BACKUP_DIR)
+            ?.let { File(it, AUTO_BACKUP_FILENAME) }
+        if (extFile != null && extFile.exists() && extFile.length() > 0L) {
+            return extFile.readText(Charsets.UTF_8)
+        }
+        return null
+    }
 
     fun exportToJson(
         entries: List<DiaryEntry>,
-        activities: List<ActivityEntity>
+        activities: List<ActivityEntity>,
+        exportedAt: Long = System.currentTimeMillis()
     ): String {
         val root = JSONObject()
-        root.put("app", "Cosmic Daily Diary")
+        root.put("app", "DailyDiary")
         root.put("version", BACKUP_VERSION)
-        root.put("exportedAt", System.currentTimeMillis())
+        root.put("exportedAt", exportedAt)
 
         val activitiesArray = JSONArray()
         activities.forEach { activity ->
@@ -52,6 +116,7 @@ object BackupManager {
 
     fun importFromJson(json: String): BackupPayload {
         val root = JSONObject(json)
+        val exportedAt = root.optLong("exportedAt", System.currentTimeMillis())
 
         val activities = mutableListOf<ActivityEntity>()
         val activitiesArray = root.optJSONArray("activities")
@@ -95,6 +160,6 @@ object BackupManager {
             }
         }
 
-        return BackupPayload(entries = entries, activities = activities)
+        return BackupPayload(entries = entries, activities = activities, exportedAt = exportedAt)
     }
 }
