@@ -148,7 +148,7 @@ class DiaryViewModel(private val dao: DiaryDao) : ViewModel() {
             else -> null
         }
         if (start != null) {
-            var cursor = start
+            var cursor: LocalDate = start
             val dateSet = dates.toSet()
             while (dateSet.contains(cursor)) {
                 currentStreak++
@@ -161,7 +161,7 @@ class DiaryViewModel(private val dao: DiaryDao) : ViewModel() {
         var run = 0
         var prev: LocalDate? = null
         for (d in sortedAsc) {
-            run = if (prev != null && prev.plusDays(1) == d) run + 1 else 1
+            run = if (prev?.plusDays(1) == d) run + 1 else 1
             if (run > longest) longest = run
             prev = d
         }
