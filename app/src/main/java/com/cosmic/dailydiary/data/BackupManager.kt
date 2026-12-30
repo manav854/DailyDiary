@@ -1,9 +1,12 @@
 package com.cosmic.dailydiary.data
 
 import android.content.Context
+import android.net.Uri
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.LocalDate
 
 data class BackupPayload(
     val entries: List<DiaryEntry>,
@@ -14,7 +17,23 @@ data class BackupPayload(
 object BackupManager {
     private const val BACKUP_VERSION = 2
     private const val AUTO_BACKUP_DIR = "backups"
+    private const val SHARED_BACKUP_DIR = "shared_backups"
     private const val AUTO_BACKUP_FILENAME = "dailydiary_auto_backup.json"
+
+    fun createShareableBackupUri(context: Context, json: String): Uri {
+        val appContext = context.applicationContext
+        val dir = File(appContext.cacheDir, SHARED_BACKUP_DIR)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        val file = File(dir, "DailyDiary_backup_${LocalDate.now()}.json")
+        file.writeText(json, Charsets.UTF_8)
+        return FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            file
+        )
+    }
 
     fun getLocalAutoBackupFile(context: Context): File {
         val dir = File(context.applicationContext.filesDir, AUTO_BACKUP_DIR)

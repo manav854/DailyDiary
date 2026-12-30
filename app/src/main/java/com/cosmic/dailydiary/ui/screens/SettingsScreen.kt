@@ -2,6 +2,7 @@ package com.cosmic.dailydiary.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -79,6 +80,7 @@ import androidx.core.content.ContextCompat
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
+import com.cosmic.dailydiary.data.BackupManager
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.notifications.ReminderScheduler
@@ -94,7 +96,9 @@ import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.MoodRadCoral
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.Locale
 
@@ -170,7 +174,12 @@ fun SettingsScreen(
                         } ?: error("Unable to open output stream")
                     }.onSuccess {
                         onExternalBackupSaved()
-                        statusMessage = "Backup saved to Google Drive / selected location!"
+                        val isDrive = uri.authority?.contains("docs", ignoreCase = true) == true
+                        statusMessage = if (isDrive) {
+                            "Backup saved to Google Drive!"
+                        } else {
+                            "Saved to chosen folder. Tip: tap ☰ → Drive or use Send to Drive."
+                        }
                     }.onFailure {
                         statusMessage = "Backup failed: ${it.localizedMessage}"
                     }
@@ -516,7 +525,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Google Drive SAF buttons
+            // Google Drive SAF (ACTION_CREATE_DOCUMENT) + direct ACTION_SEND (.json file)
             Button(
                 onClick = {
                     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -524,8 +533,13 @@ fun SettingsScreen(
                         type = "application/json"
                         putExtra(Intent.EXTRA_TITLE, "DailyDiary_backup_${LocalDate.now()}.json")
                         putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                        putExtra("android.content.extra.SHOW_ADVANCED", true)
                     }
-                    createDocumentLauncher.launch(intent)
+                    runCatching {
+                        createDocumentLauncher.launch(intent)
+                    }.onFailure {
+                        statusMessage = "No file picker found. Use Send to Drive or Share Backup below."
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -543,6 +557,97 @@ fun SettingsScreen(
                 Text("Backup to Google Drive", fontWeight = FontWeight.Bold)
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            runCatching {
+                                val json = onExportJson()
+                                val uri = withContext(Dispatchers.IO) {
+                                    BackupManager.createShareableBackupUri(context, json)
+                                }
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/json"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
+                                    putExtra(Intent.EXTRA_TITLE, "DailyDiary_backup_${LocalDate.now()}.json")
+                                    clipData = ClipData.newRawUri("DailyDiary Backup", uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val driveIntent = Intent(sendIntent).apply {
+                                    setPackage("com.google.android.apps.docs")
+                                }
+                                if (driveIntent.resolveActivity(context.packageManager) != null) {
+                                    context.startActivity(driveIntent)
+                                } else {
+                                    val chooser = Intent.createChooser(sendIntent, "Save DailyDiary JSON to Drive")
+                                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    context.startActivity(chooser)
+                                }
+                            }.onSuccess {
+                                onExternalBackupSaved()
+                                statusMessage = "Choose My Drive & tap Save to upload your backup."
+                            }.onFailure {
+                                statusMessage = "Could not open Google Drive: ${it.localizedMessage}"
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudUpload,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Send to Drive", color = palette.textPrimary, maxLines = 1)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            runCatching {
+                                val json = onExportJson()
+                                val uri = withContext(Dispatchers.IO) {
+                                    BackupManager.createShareableBackupUri(context, json)
+                                }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/json"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
+                                    putExtra(Intent.EXTRA_TITLE, "DailyDiary_backup_${LocalDate.now()}.json")
+                                    clipData = ClipData.newRawUri("DailyDiary Backup", uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                val chooser = Intent.createChooser(shareIntent, "Share DailyDiary Backup (.json)")
+                                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                context.startActivity(chooser)
+                            }.onFailure {
+                                statusMessage = "Share failed: ${it.localizedMessage}"
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share Backup", color = palette.textPrimary, maxLines = 1)
+                }
+            }
+
             OutlinedButton(
                 onClick = {
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -553,8 +658,13 @@ fun SettingsScreen(
                             arrayOf("application/json", "text/plain", "application/octet-stream")
                         )
                         putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+                        putExtra("android.content.extra.SHOW_ADVANCED", true)
                     }
-                    openDocumentLauncher.launch(intent)
+                    runCatching {
+                        openDocumentLauncher.launch(intent)
+                    }.onFailure {
+                        statusMessage = "No file picker found to open backups."
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, palette.borderSubtle),
@@ -570,31 +680,11 @@ fun SettingsScreen(
                 Text("Restore from Google Drive", color = palette.textPrimary)
             }
 
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        val json = onExportJson()
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/json"
-                            putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
-                            putExtra(Intent.EXTRA_TEXT, json)
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share JSON Backup"))
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, palette.borderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Share Backup JSON", color = palette.textPrimary)
-            }
+            Text(
+                text = "Tip: In the file picker tap ☰ → Drive, or use Send to Drive / Share Backup to upload the .json file straight into Google Drive.",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textMuted
+            )
         }
 
         // Daily Reminder Card
@@ -826,7 +916,7 @@ fun SettingsScreen(
         }
 
         Text(
-            text = "DailyDiary v1.1.0 · Glass UI · Auto-Backup",
+            text = "DailyDiary v1.1.1 · Glass UI · Auto-Backup",
             style = MaterialTheme.typography.labelMedium,
             color = palette.textMuted,
             modifier = Modifier
