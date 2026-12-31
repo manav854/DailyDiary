@@ -1,1 +1,23 @@
 # Add project specific ProGuard rules here.
+
+# Keep DailyDiary backup DTOs, Room entities, and data models for safe JSON serialization & R8 minification
+-keep @androidx.annotation.Keep class * { *; }
+-keep class com.cosmic.dailydiary.data.BackupPayload { *; }
+-keep class com.cosmic.dailydiary.data.DiaryEntry { *; }
+-keep class com.cosmic.dailydiary.data.ActivityEntity { *; }
+-keep class com.cosmic.dailydiary.data.MoodEntity { *; }
+-keep class com.cosmic.dailydiary.data.GoalEntity { *; }
+-keep class com.cosmic.dailydiary.data.ReminderEntity { *; }
+-keep class com.cosmic.dailydiary.data.BackupManager { *; }
+-keep enum com.cosmic.dailydiary.data.** { *; }
+
+# Keep Room database & DAO implementations
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+
+# Keep annotation metadata (SerializedName/SerialName/Keep) if serialization libraries are added
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+
+# Keep org.json classes used by BackupManager
+-keep class org.json.** { *; }

@@ -338,4 +338,64 @@ class BackupManagerTest {
         assertEquals("GOOD", entry.customMoodKey)
         assertEquals("MORNING", entry.templateId)
     }
+
+    @Test
+    fun importFromJson_handlesBomTopLevelArrayLegacyAliasesHexColorsAndUnknownKeys() {
+        val arrayWithBom = "\uFEFF" + """
+            [
+              {
+                "date": "2026-12-28T18:45:00Z",
+                "mood": "RAD",
+                "activities": ["SLEEP", "MUSIC", "SLEEP"],
+                "content": "Legacy array entry",
+                "timestamp": 1766947500000,
+                "unknownExtraField": { "nested": true }
+              }
+            ]
+        """.trimIndent()
+
+        val arrayPayload = BackupManager.importFromJson(arrayWithBom)
+        assertEquals(1, arrayPayload.entries.size)
+        val arrEntry = arrayPayload.entries.single()
+        assertEquals("2026-12-28", arrEntry.date)
+        assertEquals(5, arrEntry.moodLevel)
+        assertEquals("SLEEP,MUSIC", arrEntry.activitiesCsv)
+        assertEquals("Legacy array entry", arrEntry.note)
+        assertEquals(1766947500000L, arrEntry.createdAt)
+
+        val lenientObj = "\uFEFF" + """
+            {
+              "futureField": 123,
+              "moods": [
+                {
+                  "key": "COSMIC",
+                  "label": "Cosmic",
+                  "mood": "GOOD",
+                  "colorHex": "#38D39F",
+                  "secondaryColorHex": "0xFF7AEAC4",
+                  "isArchived": 1
+                }
+              ],
+              "entries": [
+                {
+                  "date": "2026-12-29",
+                  "mood": "bad",
+                  "text": "Using text alias",
+                  "photoPaths": ["p1.jpg", "../bad.jpg"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val objPayload = BackupManager.importFromJson(lenientObj)
+        val mood = objPayload.moods.single()
+        assertEquals(4, mood.level)
+        assertEquals(0xFF38D39FL, mood.colorHex)
+        assertEquals(0xFF7AEAC4L, mood.secondaryColorHex)
+        assertTrue(mood.isArchived)
+
+        val entry = objPayload.entries.single()
+        assertEquals(2, entry.moodLevel)
+        assertEquals("Using text alias", entry.note)
+        assertEquals("p1.jpg", entry.photoPathsCsv)
+    }
 }

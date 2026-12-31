@@ -41,11 +41,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.cosmic.dailydiary.data.PreferencesManager
+import com.cosmic.dailydiary.data.UpdateCheckResult
+import com.cosmic.dailydiary.data.UpdateChecker
+import com.cosmic.dailydiary.data.UpdateInfo
 import com.cosmic.dailydiary.security.BiometricHelper
 import com.cosmic.dailydiary.ui.DiaryViewModel
 import com.cosmic.dailydiary.ui.components.FloatingNavItem
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.components.GlassFloatingNavBar
+import com.cosmic.dailydiary.ui.components.UpdateAvailableDialog
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
 import com.cosmic.dailydiary.ui.screens.CalendarScreen
 import com.cosmic.dailydiary.ui.screens.GoalsScreen
@@ -55,6 +59,8 @@ import com.cosmic.dailydiary.ui.screens.StatsScreen
 import com.cosmic.dailydiary.ui.screens.TodayScreen
 import com.cosmic.dailydiary.ui.theme.CosmicDiaryTheme
 import com.cosmic.dailydiary.ui.theme.LocalIsDarkTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class DiaryTab(
     val route: String,
@@ -73,11 +79,10 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as DailyDiaryApp
-        val dao = app.database.diaryDao()
         val prefs = app.preferences
         setContent {
             val vm: DiaryViewModel = viewModel(
-                factory = DiaryViewModel.factory(dao, prefs, app.applicationContext)
+                factory = DiaryViewModel.factory(app.database, prefs, app.applicationContext)
             )
             val composer by vm.composer.collectAsState()
             val moods by vm.moods.collectAsState()
@@ -107,6 +112,26 @@ class MainActivity : FragmentActivity() {
                     enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                 }
 
+                // Delete old cached update APKs on startup
+                LaunchedEffect(Unit) {
+                    withContext(Dispatchers.IO) {
+                        UpdateChecker.cleanupOldUpdates(applicationContext)
+                    }
+                }
+
+                // Silent once-per-launch update check (never crashes or shows error toast if offline)
+                var hasAutoCheckedUpdate by rememberSaveable { mutableStateOf(false) }
+                var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+                LaunchedEffect(Unit) {
+                    if (!hasAutoCheckedUpdate) {
+                        hasAutoCheckedUpdate = true
+                        val result = runCatching { UpdateChecker.checkForUpdates() }.getOrNull()
+                        if (result is UpdateCheckResult.UpdateAvailable) {
+                            availableUpdate = result.info
+                        }
+                    }
+                }
+
                 val hasPin = prefs.pinEnabled && prefs.hasPin()
                 val useBiometric = biometricEnabled && BiometricHelper.canAuthenticate(this@MainActivity)
                 var isUnlocked by rememberSaveable {
@@ -131,6 +156,12 @@ class MainActivity : FragmentActivity() {
                     )
                 } else {
                     CosmicDiaryRoot(viewModel = vm, preferences = prefs)
+                    availableUpdate?.let { info ->
+                        UpdateAvailableDialog(
+                            info = info,
+                            onDismiss = { availableUpdate = null }
+                        )
+                    }
                 }
             }
         }

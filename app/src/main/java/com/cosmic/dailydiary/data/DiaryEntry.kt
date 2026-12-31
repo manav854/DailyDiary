@@ -1,8 +1,10 @@
 package com.cosmic.dailydiary.data
 
+import androidx.annotation.Keep
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Keep
 @Entity(tableName = "diary_entries")
 data class DiaryEntry(
     @PrimaryKey(autoGenerate = true)

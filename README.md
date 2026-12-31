@@ -1,33 +1,32 @@
 # DailyDiary
 
-**DailyDiary** (`v1.2.2`, `applicationId: com.manav.dailydiary`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio's complete mood, activity, goals, and analytics toolkit with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, and Khatabook-style Auto Backup + Google Drive backup/restore.
+**DailyDiary** (`v1.2.4`, `applicationId: com.manav.dailydiary`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio's complete mood, activity, goals, and analytics toolkit with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, Khatabook-style Auto Backup + Google Drive backup/restore, and an in-app GitHub Releases auto-updater.
 
 ## Download
 Install the latest signed `app-release.apk` directly from the [GitHub Releases](../../releases) page.
 
-## What's New in v1.2.2
-- **Locked Application ID (`com.manav.dailydiary`)**: Unified across both `debug` and `release` builds (no `.debug` suffix) with strictly incrementing `versionCode` (`6`) so future signed APKs update in place instead of installing duplicates.
-- **Hardened Consistent Release Signing**: `.github/workflows/release.yml` validates all four GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) with `keytool` and fails loudly on partial configuration; if no secrets are configured yet, it emits a warning and falls back to a temporary keystore so CI builds stay green.
-- **Report a Bug in Settings**: Opens GitHub Issues directly with your App Version (`versionName` & `versionCode`), Android Version, Device Model, and a `"Steps to reproduce:"` template pre-filled.
-- **Fixed Google Drive Backup & Restore Flow**:
-  - **Save to Google Drive** (primary): Exports all Room tables (entries, moods, activities, goals, reminders) to `cacheDir/shared_backups/DailyDiary_Backup_YYYY-MM-DD.json` via `FileProvider` and opens the Android Share Sheet (`Intent.ACTION_SEND` + `FLAG_GRANT_READ_URI_PERMISSION`) so you can tap **Drive** and save to any folder.
-  - **Export File**: Uses `ActivityResultContracts.CreateDocument("application/json")`.
-  - **Restore from Backup**: Uses `ActivityResultContracts.OpenDocument()` with `["application/json", "*/*"]` so Drive JSON backups are always selectable.
-  - Clear Toast + in-app banner feedback on every success or error (never fails silently).
+## What's New in v1.2.4
+- **In-App Auto Update Checker & Downloader**:
+  - Silently checks GitHub Releases once per app launch (semantic version comparison on `Dispatchers.IO`; never crashes or shows errors offline) and adds a manual **Check for Updates** button in Settings showing your current version.
+  - Downloads release APKs in-app with live download progress (MB & percentage), Cancel support, **Retry**, and **Download in Browser** fallback.
+  - Uses `REQUEST_INSTALL_PACKAGES` and `<cache-path name="updates" path="updates/" />` via `FileProvider`, prompts for the Android 8+ "Install unknown apps" permission when needed (auto-launching the installer on return), and cleans up old cached APKs on startup.
+- **Fixed JSON Backup Restore ("Restoration failed")**:
+  - Annotated all backup DTOs and Room entities with `@Keep` and added comprehensive ProGuard/R8 keep rules in `app/proguard-rules.pro`.
+  - Made `BackupManager.importFromJson` lenient across UTF-8 BOMs, top-level entry arrays, unknown keys, `null`/missing fields, hex color strings, ISO-8601 timestamps, numeric booleans, and legacy field aliases (`mood`, `activities`, `text`/`content`, `timestamp`).
+  - Reads `content://` URIs cleanly on `Dispatchers.IO` via `bufferedReader(Charsets.UTF_8).use { it.readText() }`.
+  - Runs Room restoration atomically inside `database.withTransaction` using `OnConflictStrategy.REPLACE` (with reminder rescheduling safely isolated outside the transaction).
+  - Replaces generic restore failure toasts with a scrollable **Restore Failed** `AlertDialog` showing the exact exception message and a **Copy Error** button.
 
-## Highlights from v1.2.0
-- **Customizable Moods**: Add, edit, rename, recolor, pick icons for, and archive moods in Settings while keeping existing mood history intact.
-- **Collapsible Grouped Activities (6 groups, 24 defaults)**: **Health**, **Sleep**, **Social**, **Work**, **Hobbies**, and **Chores** with add, edit, archive/restore, and delete.
-- **Rich Entries, Photos & Templates**: Up to 4 local EXIF-oriented compressed photo attachments per entry + 4 writing templates (**Cosmic Prompt**, **3-Thing Gratitude**, **Morning Intention**, **Night Reflection**).
-- **Search & Filter**: Filter Entries by keyword, mood, activity, or date.
-- **Goals & Habit Tracker**: Dedicated **Goals** tab with daily/weekly targets, circular progress rings, streaks, and 1-tap quick-log checkboxes.
-- **Daylio-Level Stats & Insights**: Interactive 12×31 **Year in Pixels** grid, Monthly Heatmap, `7D`/`30D`/`Mo` Mood Trend Chart, **Activity–Mood Correlation**, Activity Frequency bars, and **9 Milestone Badges**.
-- **Privacy, Multi-Reminders & Export**: AndroidX `BiometricPrompt` + salted `PBKDF2WithHmacSHA256` 4-digit PIN lock, multiple daily reminders (surviving reboot), and PDF/CSV export alongside JSON backup.
+## Highlights from v1.2.x
+- **Locked Application ID (`com.manav.dailydiary`)**: Unified across `debug` and `release` builds with no `.debug` suffix and strictly incrementing `versionCode` (`8`).
+- **Report a Bug in Settings**: Opens GitHub Issues pre-filled with App Version (`versionName` & `versionCode`), Android Version, Device Model, and `"Steps to reproduce:"`.
+- **Google Drive Backup & Restore**: Primary **Save to Google Drive** button (`FileProvider` + `Intent.ACTION_SEND` Share Sheet), **Export File** (`CreateDocument("application/json")`), and **Restore from Backup** (`OpenDocument()` with `["application/json", "*/*"]`).
+- **Complete Daylio + Kurzgesagt Toolkit**: Customizable moods, 6 collapsible activity groups (24 defaults), local photo attachments (up to 4 per entry), 4 writing templates, Search & Filter, Goals & Habit Tracker tab, 12×31 Year in Pixels, Activity–Mood Correlation, 9 Milestone Badges, Biometric + PBKDF2 PIN lock, multiple daily reminders, and PDF/CSV export.
 
 ## Persistent Release Signing Setup (Recommended for In-Place Updates)
-> One-time note: `v1.2.2` switched `applicationId` from `com.cosmic.dailydiary` to `com.manav.dailydiary` so future releases can update in place. Export a JSON backup from any older `com.cosmic.dailydiary` build before switching to `com.manav.dailydiary`.
+> One-time note: Switching from older `com.cosmic.dailydiary` builds to `com.manav.dailydiary` requires exporting a JSON backup first and restoring it inside the new app.
 
-To ensure every GitHub Release APK can update your installed app without uninstalling:
+To ensure every GitHub Release APK updates your installed app in place:
 
 1. **Generate a persistent keystore locally** (keep this `.jks` file and passwords backed up safely—do **not** commit it to the repo):
    ```bash
@@ -44,7 +43,7 @@ To ensure every GitHub Release APK can update your installed app without uninsta
    - `KEYSTORE_PASSWORD` — your keystore password
    - `KEY_ALIAS` — e.g. `dailydiary`
    - `KEY_PASSWORD` — your key password
-4. **If secrets are not added yet:** `.github/workflows/release.yml` still succeeds by falling back to a temporary auto-signed keystore (with a workflow warning), though Android will require uninstalling/reinstalling between temp-signed releases. Setting all 4 secrets switches builds permanently to consistent in-place signing.
+4. **If secrets are not added yet:** `.github/workflows/release.yml` emits a warning and falls back to a temporary auto-signed keystore so builds still succeed, though Android requires uninstalling/reinstalling between temp-signed builds. Setting all 4 secrets switches builds permanently to seamless in-place updates.
 
 ## Releases
-Pushing a version tag like `v1.2.2` (or triggering *Actions → Release Signed APK*) runs `.github/workflows/release.yml`, builds a signed `app-release.apk`, and publishes a GitHub Release automatically.
+Pushing a version tag like `v1.2.4` (or triggering *Actions → Release Signed APK*) runs `.github/workflows/release.yml`, builds a signed `app-release.apk`, and publishes a GitHub Release automatically.

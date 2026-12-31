@@ -2,14 +2,18 @@ package com.cosmic.dailydiary.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.Keep
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
+@Keep
 data class BackupPayload(
     val entries: List<DiaryEntry>,
     val activities: List<ActivityEntity>,
@@ -210,14 +214,21 @@ object BackupManager {
     }
 
     fun importFromJson(json: String): BackupPayload {
-        if (json.isBlank()) {
+        val cleaned = json.removePrefix("\uFEFF").trim()
+        if (cleaned.isEmpty()) {
             throw IllegalArgumentException("Backup file is empty")
         }
-        if (json.length > MAX_BACKUP_JSON_CHARS) {
+        if (cleaned.length > MAX_BACKUP_JSON_CHARS) {
             throw IllegalArgumentException("Backup file is too large")
         }
 
-        val root = JSONObject(json)
+        // Support legacy entries-only backups exported as a top-level JSON array
+        val root: JSONObject = if (cleaned.startsWith("[")) {
+            JSONObject().put("entries", JSONArray(cleaned))
+        } else {
+            JSONObject(cleaned)
+        }
+
         val hasExportedAt = root.has("exportedAt") && !root.isNull("exportedAt")
         val exportedAt = root.optSafeLong("exportedAt", System.currentTimeMillis())
         val fallbackCreatedAt = if (hasExportedAt) exportedAt else 0L
@@ -243,11 +254,11 @@ object BackupManager {
                 moods.add(
                     MoodEntity(
                         key = key,
-                        level = obj.optSafeInt("level", 3).coerceIn(1, 5),
+                        level = obj.optMoodLevel("level", "mood", 3),
                         label = label,
                         iconKey = obj.optSafeString("iconKey", "neutral").trim().ifEmpty { "neutral" },
-                        colorHex = obj.optSafeLong("colorHex", 0xFF4EA8DEL),
-                        secondaryColorHex = obj.optSafeLong("secondaryColorHex", 0xFF8CCCF2L),
+                        colorHex = obj.optSafeColorHex("colorHex", 0xFF4EA8DEL),
+                        secondaryColorHex = obj.optSafeColorHex("secondaryColorHex", 0xFF8CCCF2L),
                         cosmicTag = obj.optSafeString("cosmicTag", "").trim(),
                         isDefault = obj.optSafeBoolean("isDefault", false),
                         isArchived = obj.optSafeBoolean("isArchived", false),
@@ -326,29 +337,34 @@ object BackupManager {
         if (entriesArray != null) {
             for (i in 0 until entriesArray.length()) {
                 val obj = entriesArray.optJSONObject(i) ?: continue
+                val createdAt = obj.optSafeLong("createdAt", fallbackCreatedAt)
+                    .let { if (it == 0L && obj.has("timestamp")) obj.optSafeLong("timestamp", fallbackCreatedAt) else it }
                 val rawDate = obj.optSafeString("date").trim()
-                val parsedDate = runCatching { LocalDate.parse(rawDate) }.getOrNull() ?: continue
-                val normalizedCsv = obj.optSafeString("activitiesCsv", "")
-                    .split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .joinToString(",")
-                val normalizedPhotos = obj.optSafeString("photoPathsCsv", "")
+                val parsedDate = parseLenientDate(rawDate, fallbackEpochMs = if (obj.has("date")) 0L else createdAt)
+                    ?: continue
+                val normalizedCsv = obj.optStringListCsv("activitiesCsv", "activities")
+                val normalizedPhotos = obj.optStringListCsv("photoPathsCsv", "photoPaths")
                     .split(",")
                     .map { it.trim() }
                     .filter { it.isNotEmpty() && !it.contains("/") && !it.contains("\\") && !it.contains("..") }
                     .distinct()
                     .joinToString(",")
+                val noteText = when {
+                    obj.has("note") && !obj.isNull("note") -> obj.optSafeString("note", "")
+                    obj.has("text") && !obj.isNull("text") -> obj.optSafeString("text", "")
+                    obj.has("content") && !obj.isNull("content") -> obj.optSafeString("content", "")
+                    obj.has("reflection") && !obj.isNull("reflection") -> obj.optSafeString("reflection", "")
+                    else -> ""
+                }.trim()
                 entries.add(
                     DiaryEntry(
                         id = 0L,
                         date = parsedDate.toString(),
-                        moodLevel = obj.optSafeInt("moodLevel", 3).coerceIn(1, 5),
+                        moodLevel = obj.optMoodLevel("moodLevel", "mood", 3),
                         activitiesCsv = normalizedCsv,
                         prompt = obj.optSafeString("prompt", ""),
-                        note = obj.optSafeString("note", "").trim(),
-                        createdAt = obj.optSafeLong("createdAt", fallbackCreatedAt),
+                        note = noteText,
+                        createdAt = createdAt,
                         photoPathsCsv = normalizedPhotos,
                         customMoodKey = obj.optSafeString("customMoodKey", "").trim(),
                         templateId = obj.optSafeString("templateId", "").trim()
@@ -365,6 +381,24 @@ object BackupManager {
             goals = goals,
             reminders = reminders
         )
+    }
+
+    private fun parseLenientDate(rawDate: String, fallbackEpochMs: Long): LocalDate? {
+        if (rawDate.isNotEmpty()) {
+            runCatching { LocalDate.parse(rawDate) }.getOrNull()?.let { return it }
+            // Handle ISO-8601 timestamps like "2026-12-30T14:30:00Z"
+            if (rawDate.length >= 10 && rawDate[4] == '-' && rawDate[7] == '-') {
+                runCatching { LocalDate.parse(rawDate.substring(0, 10)) }.getOrNull()?.let { return it }
+            }
+            return null
+        }
+        return if (fallbackEpochMs > 0L) {
+            runCatching {
+                Instant.ofEpochMilli(fallbackEpochMs).atZone(ZoneId.systemDefault()).toLocalDate()
+            }.getOrNull()
+        } else {
+            null
+        }
     }
 
     private fun ensureDir(dir: File): File {
@@ -429,6 +463,56 @@ object BackupManager {
             ?: throw IllegalArgumentException("Invalid backup format: '$name' must be an array")
     }
 
+    private fun JSONObject.optStringListCsv(primaryKey: String, fallbackArrayOrCsvKey: String): String {
+        val primary = if (has(primaryKey) && !isNull(primaryKey)) opt(primaryKey) else null
+        val raw = primary ?: if (has(fallbackArrayOrCsvKey) && !isNull(fallbackArrayOrCsvKey)) opt(fallbackArrayOrCsvKey) else null
+        val tokens = when (raw) {
+            is String -> raw.split(",")
+            is JSONArray -> buildList {
+                for (i in 0 until raw.length()) {
+                    val item = raw.opt(i)
+                    if (item is String) add(item)
+                }
+            }
+            else -> emptyList()
+        }
+        return tokens.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(",")
+    }
+
+    private fun JSONObject.optMoodLevel(primaryKey: String, fallbackKey: String, fallback: Int): Int {
+        val raw = when {
+            has(primaryKey) && !isNull(primaryKey) -> opt(primaryKey)
+            has(fallbackKey) && !isNull(fallbackKey) -> opt(fallbackKey)
+            else -> return fallback
+        }
+        val parsed = when (raw) {
+            is Number -> raw.toDouble().let { if (it.isFinite()) it.toInt() else fallback }
+            is String -> raw.trim().toIntOrNull()
+                ?: Mood.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) || it.label.equals(raw.trim(), ignoreCase = true) }?.level
+                ?: fallback
+            else -> fallback
+        }
+        return parsed.coerceIn(1, 5)
+    }
+
+    private fun JSONObject.optSafeColorHex(name: String, fallback: Long): Long {
+        if (!has(name) || isNull(name)) return fallback
+        return when (val raw = opt(name)) {
+            is Long -> raw
+            is Int -> raw.toLong()
+            is Number -> raw.toDouble().let { if (it.isFinite()) it.toLong() else fallback }
+            is String -> {
+                val cleaned = raw.trim().removePrefix("#").removePrefix("0x").removePrefix("0X")
+                when (cleaned.length) {
+                    6 -> cleaned.toLongOrNull(16)?.or(0xFF000000L) ?: fallback
+                    8 -> cleaned.toLongOrNull(16) ?: fallback
+                    else -> cleaned.toLongOrNull() ?: fallback
+                }
+            }
+            else -> fallback
+        }
+    }
+
     private fun JSONObject.optSafeString(name: String, fallback: String = ""): String {
         if (!has(name) || isNull(name)) return fallback
         val raw = opt(name) ?: return fallback
@@ -458,7 +542,9 @@ object BackupManager {
                 val d = raw.toDouble()
                 if (!d.isFinite()) fallback else d.toLong()
             }
-            is String -> raw.trim().toLongOrNull() ?: fallback
+            is String -> raw.trim().toLongOrNull()
+                ?: runCatching { Instant.parse(raw.trim()).toEpochMilli() }.getOrNull()
+                ?: fallback
             else -> fallback
         }
     }
@@ -467,9 +553,10 @@ object BackupManager {
         if (!has(name) || isNull(name)) return fallback
         return when (val raw = opt(name)) {
             is Boolean -> raw
+            is Number -> raw.toInt() != 0
             is String -> when {
-                raw.trim().equals("true", ignoreCase = true) -> true
-                raw.trim().equals("false", ignoreCase = true) -> false
+                raw.trim().equals("true", ignoreCase = true) || raw.trim() == "1" -> true
+                raw.trim().equals("false", ignoreCase = true) || raw.trim() == "0" -> false
                 else -> fallback
             }
             else -> fallback

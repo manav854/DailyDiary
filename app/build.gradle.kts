@@ -13,8 +13,8 @@ android {
         applicationId = "com.manav.dailydiary"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 6
-        versionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.2"
+        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 8
+        versionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

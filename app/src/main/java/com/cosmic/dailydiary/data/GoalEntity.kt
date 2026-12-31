@@ -1,8 +1,10 @@
 package com.cosmic.dailydiary.data
 
+import androidx.annotation.Keep
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Keep
 @Entity(tableName = "goals")
 data class GoalEntity(
     @PrimaryKey
@@ -19,6 +21,7 @@ data class GoalEntity(
         get() = GoalPeriod.fromName(period)
 }
 
+@Keep
 enum class GoalPeriod(val label: String, val shortUnit: String) {
     DAILY("Daily", "today"),
     WEEKLY("Weekly", "this week");

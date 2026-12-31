@@ -3,6 +3,7 @@ package com.cosmic.dailydiary.ui.screens
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -61,10 +64,12 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -113,6 +119,9 @@ import com.cosmic.dailydiary.data.MoodIconCatalog
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ReminderEntity
 import com.cosmic.dailydiary.data.ThemeMode
+import com.cosmic.dailydiary.data.UpdateCheckResult
+import com.cosmic.dailydiary.data.UpdateChecker
+import com.cosmic.dailydiary.data.UpdateInfo
 import com.cosmic.dailydiary.security.BiometricHelper
 import com.cosmic.dailydiary.ui.BackupStatus
 import com.cosmic.dailydiary.ui.components.ActivityEditorDialog
@@ -121,10 +130,10 @@ import com.cosmic.dailydiary.ui.components.AutoBackupStatusPill
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.MoodEditorDialog
+import com.cosmic.dailydiary.ui.components.UpdateAvailableDialog
 import com.cosmic.dailydiary.ui.theme.AmoledBackground
 import com.cosmic.dailydiary.ui.theme.CreamBackground
 import com.cosmic.dailydiary.ui.theme.CreamTerracotta
-import com.cosmic.dailydiary.ui.theme.DestructiveRed
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
@@ -134,7 +143,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.OutputStream
@@ -215,6 +223,11 @@ fun SettingsScreen(
     var collapsedGroups by remember { mutableStateOf<Set<ActivityCategory>>(emptySet()) }
 
     var banner by remember { mutableStateOf<SettingsBanner?>(null) }
+    var restoreErrorDetail by remember { mutableStateOf<String?>(null) }
+
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
 
     fun showFeedback(message: String, isError: Boolean = false) {
         banner = SettingsBanner(message, isError = isError)
@@ -292,7 +305,8 @@ fun SettingsScreen(
                 showFeedback("Restored $entryCount new entries & synced $activityCount activities!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                showFeedback(friendlyError("Restore failed", err), isError = true)
+                banner = SettingsBanner(friendlyError("Restore failed", err), isError = true)
+                restoreErrorDetail = formatDetailedError(err)
             }
         }
     }
@@ -646,7 +660,8 @@ fun SettingsScreen(
                                 }
                                 .onFailure { err ->
                                     if (err is CancellationException) throw err
-                                    showFeedback(friendlyError("Restore failed", err), isError = true)
+                                    banner = SettingsBanner(friendlyError("Restore failed", err), isError = true)
+                                    restoreErrorDetail = formatDetailedError(err)
                                 }
                         }
                     },
@@ -939,8 +954,102 @@ fun SettingsScreen(
             }
         }
 
-        // 7. Report a Bug & Feedback
+        // 7. Updates & Report a Bug
         GlassCard(shape = RoundedCornerShape(26.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("App Updates", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    Text(
+                        text = "Current version: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    if (isCheckingUpdates) return@OutlinedButton
+                    isCheckingUpdates = true
+                    updateStatusText = "Checking…"
+                    scope.launch {
+                        try {
+                            when (val result = UpdateChecker.checkForUpdates(BuildConfig.VERSION_NAME)) {
+                                is UpdateCheckResult.UpdateAvailable -> {
+                                    updateStatusText = "Update available: v${result.info.versionName}"
+                                    availableUpdate = result.info
+                                }
+                                is UpdateCheckResult.UpToDate -> {
+                                    updateStatusText = "You're up to date!"
+                                }
+                                is UpdateCheckResult.Error -> {
+                                    updateStatusText = null
+                                    showFeedback(result.message, isError = true)
+                                }
+                            }
+                        } catch (ce: CancellationException) {
+                            updateStatusText = null
+                            throw ce
+                        } catch (e: Exception) {
+                            updateStatusText = null
+                            showFeedback(friendlyError("Update check failed", e), isError = true)
+                        } finally {
+                            isCheckingUpdates = false
+                        }
+                    }
+                },
+                enabled = !isCheckingUpdates,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isCheckingUpdates) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = accent
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Checking…", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Check for Updates", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            AnimatedVisibility(visible = !isCheckingUpdates && updateStatusText != null) {
+                updateStatusText?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (status == "You're up to date!") palette.statusGreen else accent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.size(2.dp))
+
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
                     modifier = Modifier
@@ -1061,6 +1170,25 @@ fun SettingsScreen(
                 showSetPinDialog = false
                 banner = SettingsBanner("4-digit PIN lock enabled!")
             }
+        )
+    }
+
+    restoreErrorDetail?.let { detail ->
+        RestoreErrorDialog(
+            detail = detail,
+            onCopy = {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("DailyDiary Restore Error", detail))
+                Toast.makeText(context, "Error copied to clipboard", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { restoreErrorDetail = null }
+        )
+    }
+
+    availableUpdate?.let { info ->
+        UpdateAvailableDialog(
+            info = info,
+            onDismiss = { availableUpdate = null }
         )
     }
 }
@@ -1255,6 +1383,86 @@ private fun SetPinDialog(
     )
 }
 
+@Composable
+private fun RestoreErrorDialog(
+    detail: String,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
+    val errorColor = Mood.AWFUL.readableColor(palette.isDark)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = errorColor,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text("Restore Failed", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Could not restore your backup. Exact error details:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+                Surface(
+                    color = palette.glassChipFill,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Mood.AWFUL.color.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                ) {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = palette.textPrimary,
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onCopy,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = palette.onAccent
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Copy Error", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = palette.textSecondary)
+            }
+        }
+    )
+}
+
 private suspend fun readBackupTextSafely(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
     val resolver = context.contentResolver
     val reportedSize = runCatching {
@@ -1270,25 +1478,27 @@ private suspend fun readBackupTextSafely(context: Context, uri: Uri): String = w
         throw IllegalArgumentException("Backup file is too large (max 10 MB).")
     }
 
-    val input = resolver.openInputStream(uri)
+    val rawText = resolver.openInputStream(uri)
+        ?.bufferedReader(Charsets.UTF_8)
+        ?.use { it.readText() }
         ?: throw FileNotFoundException("Unable to open the selected file.")
-    val output = ByteArrayOutputStream()
-    val buffer = ByteArray(8 * 1024)
-    var total = 0L
-    input.use { stream ->
-        while (true) {
-            val read = stream.read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > MAX_RESTORE_BYTES) {
-                throw IllegalArgumentException("Backup file is too large (max 10 MB).")
-            }
-            output.write(buffer, 0, read)
-        }
+
+    val text = rawText.removePrefix("\uFEFF")
+    if (text.length > MAX_RESTORE_BYTES) {
+        throw IllegalArgumentException("Backup file is too large (max 10 MB).")
     }
-    val text = output.toString(Charsets.UTF_8.name())
     if (text.isBlank()) throw IllegalArgumentException("Selected backup file is empty.")
     text
+}
+
+private fun formatDetailedError(error: Throwable): String {
+    val base = "${error.javaClass.name}: ${error.localizedMessage ?: error.message ?: "No error message"}"
+    val cause = error.cause
+    return if (cause != null && cause !== error) {
+        "$base\nCaused by: ${cause.javaClass.name}: ${cause.localizedMessage ?: cause.message ?: "No error message"}"
+    } else {
+        base
+    }
 }
 
 private fun friendlyError(prefix: String, error: Throwable): String {

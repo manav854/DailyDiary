@@ -47,6 +47,9 @@ interface DiaryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertActivitiesIgnore(activities: List<ActivityEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun replaceActivities(activities: List<ActivityEntity>)
+
     @Query("DELETE FROM custom_activities WHERE `key` = :key")
     suspend fun deleteActivityByKey(key: String)
 
@@ -66,6 +69,9 @@ interface DiaryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMoodsIgnore(moods: List<MoodEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun replaceMoods(moods: List<MoodEntity>)
+
     @Query("DELETE FROM custom_moods WHERE `key` = :key")
     suspend fun deleteMoodByKey(key: String)
 
@@ -81,6 +87,9 @@ interface DiaryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertGoalsIgnore(goals: List<GoalEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun replaceGoals(goals: List<GoalEntity>)
 
     @Query("DELETE FROM goals WHERE id = :id")
     suspend fun deleteGoalById(id: String)

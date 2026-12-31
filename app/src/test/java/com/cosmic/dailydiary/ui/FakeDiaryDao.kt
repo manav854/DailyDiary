@@ -100,6 +100,10 @@ class FakeDiaryDao : DiaryDao {
         activitiesFlow.value = current
     }
 
+    override suspend fun replaceActivities(activities: List<ActivityEntity>) {
+        activities.forEach { upsertActivity(it) }
+    }
+
     override suspend fun deleteActivityByKey(key: String) {
         activitiesFlow.value = activitiesFlow.value.filterNot { it.key == key }
     }
@@ -132,6 +136,10 @@ class FakeDiaryDao : DiaryDao {
         moodsFlow.value = current
     }
 
+    override suspend fun replaceMoods(moods: List<MoodEntity>) {
+        moods.forEach { upsertMood(it) }
+    }
+
     override suspend fun deleteMoodByKey(key: String) {
         moodsFlow.value = moodsFlow.value.filterNot { it.key == key }
     }
@@ -159,6 +167,10 @@ class FakeDiaryDao : DiaryDao {
             }
         }
         goalsFlow.value = current
+    }
+
+    override suspend fun replaceGoals(goals: List<GoalEntity>) {
+        goals.forEach { upsertGoal(it) }
     }
 
     override suspend fun deleteGoalById(id: String) {

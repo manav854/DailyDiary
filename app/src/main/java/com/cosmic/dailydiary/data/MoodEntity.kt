@@ -1,8 +1,10 @@
 package com.cosmic.dailydiary.data
 
+import androidx.annotation.Keep
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Keep
 @Entity(tableName = "custom_moods")
 data class MoodEntity(
     @PrimaryKey

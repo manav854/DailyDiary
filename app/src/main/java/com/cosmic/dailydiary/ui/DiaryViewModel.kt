@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
@@ -12,6 +13,7 @@ import com.cosmic.dailydiary.data.CosmicPrompts
 import com.cosmic.dailydiary.data.DefaultActivities
 import com.cosmic.dailydiary.data.DefaultMoods
 import com.cosmic.dailydiary.data.DiaryDao
+import com.cosmic.dailydiary.data.DiaryDatabase
 import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.ExportManager
 import com.cosmic.dailydiary.data.GoalEntity
@@ -136,7 +138,8 @@ data class StatsUiState(
 class DiaryViewModel(
     private val dao: DiaryDao,
     private val preferences: PreferencesManager,
-    private val appContext: Context
+    private val appContext: Context,
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() }
 ) : ViewModel() {
 
     private val seedMutex = Mutex()
@@ -941,37 +944,51 @@ class DiaryViewModel(
             BackupManager.importFromJson(json)
         }
         ensureDefaultDataSeeded()
-        if (payload.moods.isNotEmpty()) {
-            dao.insertMoodsIgnore(payload.moods)
-        }
-        if (payload.activities.isNotEmpty()) {
-            dao.insertActivitiesIgnore(payload.activities)
-        }
-        if (payload.goals.isNotEmpty()) {
-            dao.insertGoalsIgnore(payload.goals)
-        }
-        if (payload.reminders.isNotEmpty()) {
-            val existingRems = dao.getAllRemindersOnce()
-                .map { "${it.label}|${it.hour}|${it.minute}" }
-                .toHashSet()
-            payload.reminders
-                .filter { existingRems.add("${it.label}|${it.hour}|${it.minute}") }
-                .forEach { rem ->
-                    val id = dao.upsertReminder(rem)
-                    if (rem.isEnabled) {
-                        ReminderScheduler.scheduleReminder(appContext, rem.copy(id = id))
+        var insertedEntryCount = 0
+        val remindersToSchedule = mutableListOf<ReminderEntity>()
+
+        runInTransaction {
+            if (payload.moods.isNotEmpty()) {
+                dao.replaceMoods(payload.moods)
+            }
+            if (payload.activities.isNotEmpty()) {
+                dao.replaceActivities(payload.activities)
+            }
+            if (payload.goals.isNotEmpty()) {
+                dao.replaceGoals(payload.goals)
+            }
+            if (payload.reminders.isNotEmpty()) {
+                val existingRems = dao.getAllRemindersOnce()
+                    .map { "${it.label}|${it.hour}|${it.minute}" }
+                    .toHashSet()
+                payload.reminders
+                    .filter { existingRems.add("${it.label}|${it.hour}|${it.minute}") }
+                    .forEach { rem ->
+                        val id = dao.upsertReminder(rem)
+                        if (rem.isEnabled) {
+                            remindersToSchedule.add(rem.copy(id = id))
+                        }
                     }
-                }
+            }
+            val existingEntries = dao.getAllEntriesOnce()
+            val newEntries = filterNewEntries(existingEntries, payload.entries)
+            if (newEntries.isNotEmpty()) {
+                dao.insertAllEntries(newEntries)
+                insertedEntryCount = newEntries.size
+            }
         }
-        val existingEntries = dao.getAllEntriesOnce()
-        val newEntries = filterNewEntries(existingEntries, payload.entries)
-        if (newEntries.isNotEmpty()) {
-            dao.insertAllEntries(newEntries)
+
+        // Schedule reminder alarms outside the DB transaction so alarm permission limits never fail restore
+        remindersToSchedule.forEach { reminder ->
+            runCatching {
+                ReminderScheduler.scheduleReminder(appContext, reminder)
+            }
         }
+
         if (preferences.autoBackupEnabled) {
             performAutoBackupInternal()
         }
-        newEntries.size to payload.activities.size
+        insertedEntryCount to payload.activities.size
     }.onFailure { error ->
         if (error is CancellationException) throw error
     }
@@ -1318,6 +1335,22 @@ class DiaryViewModel(
                     .toLocalTime()
                     .format(timeFormatter)
             }.getOrDefault(LocalTime.now().format(timeFormatter))
+        }
+
+        fun factory(
+            database: DiaryDatabase,
+            preferences: PreferencesManager,
+            appContext: Context
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return DiaryViewModel(
+                    dao = database.diaryDao(),
+                    preferences = preferences,
+                    appContext = appContext.applicationContext,
+                    runInTransaction = { block -> database.withTransaction { block() } }
+                ) as T
+            }
         }
 
         fun factory(
