@@ -13,11 +13,14 @@ import java.time.LocalDate
 data class BackupPayload(
     val entries: List<DiaryEntry>,
     val activities: List<ActivityEntity>,
-    val exportedAt: Long = System.currentTimeMillis()
+    val exportedAt: Long = System.currentTimeMillis(),
+    val moods: List<MoodEntity> = emptyList(),
+    val goals: List<GoalEntity> = emptyList(),
+    val reminders: List<ReminderEntity> = emptyList()
 )
 
 object BackupManager {
-    private const val BACKUP_VERSION = 2
+    private const val BACKUP_VERSION = 3
     private const val AUTO_BACKUP_DIR = "backups"
     private const val SHARED_BACKUP_DIR = "shared_backups"
     private const val AUTO_BACKUP_FILENAME = "dailydiary_auto_backup.json"
@@ -63,14 +66,23 @@ object BackupManager {
         context: Context,
         entries: List<DiaryEntry>,
         activities: List<ActivityEntity>,
-        timestamp: Long = System.currentTimeMillis()
+        timestamp: Long = System.currentTimeMillis(),
+        moods: List<MoodEntity> = emptyList(),
+        goals: List<GoalEntity> = emptyList(),
+        reminders: List<ReminderEntity> = emptyList()
     ): File {
         val appContext = context.applicationContext
-        val json = exportToJson(entries, activities, timestamp)
+        val json = exportToJson(
+            entries = entries,
+            activities = activities,
+            exportedAt = timestamp,
+            moods = moods,
+            goals = goals,
+            reminders = reminders
+        )
         val target = synchronized(fileLock) {
             val primary = getLocalAutoBackupFile(appContext)
             writeAtomically(primary, json)
-            // Best-effort atomic secondary copy in app-specific external files for easy manual access
             runCatching {
                 val extDir = appContext.getExternalFilesDir(AUTO_BACKUP_DIR)
                 if (extDir != null) {
@@ -79,7 +91,6 @@ object BackupManager {
             }
             primary
         }
-        // Notify Android Auto Backup (Google Account) that app data changed
         runCatching {
             android.app.backup.BackupManager(appContext).dataChanged()
         }
@@ -111,12 +122,32 @@ object BackupManager {
     fun exportToJson(
         entries: List<DiaryEntry>,
         activities: List<ActivityEntity>,
-        exportedAt: Long = System.currentTimeMillis()
+        exportedAt: Long = System.currentTimeMillis(),
+        moods: List<MoodEntity> = emptyList(),
+        goals: List<GoalEntity> = emptyList(),
+        reminders: List<ReminderEntity> = emptyList()
     ): String {
         val root = JSONObject()
         root.put("app", "DailyDiary")
         root.put("version", BACKUP_VERSION)
         root.put("exportedAt", exportedAt)
+
+        val moodsArray = JSONArray()
+        moods.forEach { mood ->
+            val obj = JSONObject()
+            obj.put("key", mood.key)
+            obj.put("level", mood.level)
+            obj.put("label", mood.label)
+            obj.put("iconKey", mood.iconKey)
+            obj.put("colorHex", mood.colorHex)
+            obj.put("secondaryColorHex", mood.secondaryColorHex)
+            obj.put("cosmicTag", mood.cosmicTag)
+            obj.put("isDefault", mood.isDefault)
+            obj.put("isArchived", mood.isArchived)
+            obj.put("sortOrder", mood.sortOrder)
+            moodsArray.put(obj)
+        }
+        root.put("moods", moodsArray)
 
         val activitiesArray = JSONArray()
         activities.forEach { activity ->
@@ -127,9 +158,36 @@ object BackupManager {
             obj.put("category", activity.category)
             obj.put("isDefault", activity.isDefault)
             obj.put("sortOrder", activity.sortOrder)
+            obj.put("isArchived", activity.isArchived)
             activitiesArray.put(obj)
         }
         root.put("activities", activitiesArray)
+
+        val goalsArray = JSONArray()
+        goals.forEach { goal ->
+            val obj = JSONObject()
+            obj.put("id", goal.id)
+            obj.put("title", goal.title)
+            obj.put("activityKey", goal.activityKey)
+            obj.put("period", goal.period)
+            obj.put("targetCount", goal.targetCount)
+            obj.put("isArchived", goal.isArchived)
+            obj.put("createdAt", goal.createdAt)
+            goalsArray.put(obj)
+        }
+        root.put("goals", goalsArray)
+
+        val remindersArray = JSONArray()
+        reminders.forEach { reminder ->
+            val obj = JSONObject()
+            obj.put("label", reminder.label)
+            obj.put("hour", reminder.hour)
+            obj.put("minute", reminder.minute)
+            obj.put("isEnabled", reminder.isEnabled)
+            obj.put("createdAt", reminder.createdAt)
+            remindersArray.put(obj)
+        }
+        root.put("reminders", remindersArray)
 
         val entriesArray = JSONArray()
         entries.forEach { entry ->
@@ -141,6 +199,9 @@ object BackupManager {
             obj.put("prompt", entry.prompt)
             obj.put("note", entry.note)
             obj.put("createdAt", entry.createdAt)
+            obj.put("photoPathsCsv", entry.photoPathsCsv)
+            obj.put("customMoodKey", entry.customMoodKey)
+            obj.put("templateId", entry.templateId)
             entriesArray.put(obj)
         }
         root.put("entries", entriesArray)
@@ -163,8 +224,37 @@ object BackupManager {
 
         val activitiesArray = root.optValidatedArray("activities")
         val entriesArray = root.optValidatedArray("entries")
-        if (activitiesArray == null && entriesArray == null) {
+        val moodsArray = root.optValidatedArray("moods")
+        val goalsArray = root.optValidatedArray("goals")
+        val remindersArray = root.optValidatedArray("reminders")
+
+        if (activitiesArray == null && entriesArray == null && moodsArray == null && goalsArray == null && remindersArray == null) {
             throw IllegalArgumentException("Invalid backup format: missing entries or activities")
+        }
+
+        val moods = mutableListOf<MoodEntity>()
+        val seenMoodKeys = HashSet<String>()
+        if (moodsArray != null) {
+            for (i in 0 until moodsArray.length()) {
+                val obj = moodsArray.optJSONObject(i) ?: continue
+                val key = obj.optSafeString("key").trim()
+                val label = obj.optSafeString("label").trim()
+                if (key.isEmpty() || label.isEmpty() || !seenMoodKeys.add(key)) continue
+                moods.add(
+                    MoodEntity(
+                        key = key,
+                        level = obj.optSafeInt("level", 3).coerceIn(1, 5),
+                        label = label,
+                        iconKey = obj.optSafeString("iconKey", "neutral").trim().ifEmpty { "neutral" },
+                        colorHex = obj.optSafeLong("colorHex", 0xFF4EA8DEL),
+                        secondaryColorHex = obj.optSafeLong("secondaryColorHex", 0xFF8CCCF2L),
+                        cosmicTag = obj.optSafeString("cosmicTag", "").trim(),
+                        isDefault = obj.optSafeBoolean("isDefault", false),
+                        isArchived = obj.optSafeBoolean("isArchived", false),
+                        sortOrder = obj.optSafeInt("sortOrder", 100)
+                    )
+                )
+            }
         }
 
         val activities = mutableListOf<ActivityEntity>()
@@ -184,7 +274,49 @@ object BackupManager {
                             obj.optSafeString("category", ActivityCategory.HOBBIES.name)
                         ).name,
                         isDefault = obj.optSafeBoolean("isDefault", false),
-                        sortOrder = obj.optSafeInt("sortOrder", 100)
+                        sortOrder = obj.optSafeInt("sortOrder", 100),
+                        isArchived = obj.optSafeBoolean("isArchived", false)
+                    )
+                )
+            }
+        }
+
+        val goals = mutableListOf<GoalEntity>()
+        val seenGoalIds = HashSet<String>()
+        if (goalsArray != null) {
+            for (i in 0 until goalsArray.length()) {
+                val obj = goalsArray.optJSONObject(i) ?: continue
+                val id = obj.optSafeString("id").trim()
+                val title = obj.optSafeString("title").trim()
+                val activityKey = obj.optSafeString("activityKey").trim()
+                if (id.isEmpty() || title.isEmpty() || activityKey.isEmpty() || !seenGoalIds.add(id)) continue
+                goals.add(
+                    GoalEntity(
+                        id = id,
+                        title = title,
+                        activityKey = activityKey,
+                        period = GoalPeriod.fromName(obj.optSafeString("period", GoalPeriod.WEEKLY.name)).name,
+                        targetCount = obj.optSafeInt("targetCount", 1).coerceIn(1, 30),
+                        isArchived = obj.optSafeBoolean("isArchived", false),
+                        createdAt = obj.optSafeLong("createdAt", fallbackCreatedAt)
+                    )
+                )
+            }
+        }
+
+        val reminders = mutableListOf<ReminderEntity>()
+        if (remindersArray != null) {
+            for (i in 0 until remindersArray.length()) {
+                val obj = remindersArray.optJSONObject(i) ?: continue
+                val label = obj.optSafeString("label", "Daily Check-in").trim().ifEmpty { "Daily Check-in" }
+                reminders.add(
+                    ReminderEntity(
+                        id = 0L,
+                        label = label,
+                        hour = obj.optSafeInt("hour", 21).coerceIn(0, 23),
+                        minute = obj.optSafeInt("minute", 0).coerceIn(0, 59),
+                        isEnabled = obj.optSafeBoolean("isEnabled", true),
+                        createdAt = obj.optSafeLong("createdAt", fallbackCreatedAt)
                     )
                 )
             }
@@ -202,21 +334,37 @@ object BackupManager {
                     .filter { it.isNotEmpty() }
                     .distinct()
                     .joinToString(",")
+                val normalizedPhotos = obj.optSafeString("photoPathsCsv", "")
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.contains("/") && !it.contains("\\") && !it.contains("..") }
+                    .distinct()
+                    .joinToString(",")
                 entries.add(
                     DiaryEntry(
-                        id = 0L, // Let Room auto-generate IDs to avoid overwriting unrelated rows
+                        id = 0L,
                         date = parsedDate.toString(),
                         moodLevel = obj.optSafeInt("moodLevel", 3).coerceIn(1, 5),
                         activitiesCsv = normalizedCsv,
                         prompt = obj.optSafeString("prompt", ""),
                         note = obj.optSafeString("note", "").trim(),
-                        createdAt = obj.optSafeLong("createdAt", fallbackCreatedAt)
+                        createdAt = obj.optSafeLong("createdAt", fallbackCreatedAt),
+                        photoPathsCsv = normalizedPhotos,
+                        customMoodKey = obj.optSafeString("customMoodKey", "").trim(),
+                        templateId = obj.optSafeString("templateId", "").trim()
                     )
                 )
             }
         }
 
-        return BackupPayload(entries = entries, activities = activities, exportedAt = exportedAt)
+        return BackupPayload(
+            entries = entries,
+            activities = activities,
+            exportedAt = exportedAt,
+            moods = moods,
+            goals = goals,
+            reminders = reminders
+        )
     }
 
     private fun ensureDir(dir: File): File {

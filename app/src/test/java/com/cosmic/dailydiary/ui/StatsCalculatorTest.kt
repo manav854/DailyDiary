@@ -234,4 +234,80 @@ class StatsCalculatorTest {
         val newEntries = DiaryViewModel.filterNewEntries(existing, incoming)
         assertEquals(listOf("a|b|c", "brand new"), newEntries.map { it.note })
     }
+
+    @Test
+    fun computeStats_trendMonthIncludesCurrentMonthAndExcludesPreviousAndFuture() {
+        val entries = listOf(
+            entry("2026-11-30", 2), // previous month
+            entry("2026-12-01", 3), // start of month
+            entry("2026-12-15", 4),
+            entry("2026-12-30", 5), // today
+            entry("2026-12-31", 1)  // future day in same month -> excluded
+        )
+        val stats = DiaryViewModel.computeStats(entries, emptyList(), today)
+        assertEquals(
+            listOf(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 30)),
+            stats.trendMonth.map { it.date }
+        )
+    }
+
+    @Test
+    fun computeStats_activityCorrelationsAndFrequenciesRankMoodBoostersAndDrainers() {
+        val activities = listOf(
+            ActivityEntity("RUN", "Running", "🏃", ActivityCategory.HEALTH.name, true, 1),
+            ActivityEntity("DOOM", "Doomscroll", "📱", ActivityCategory.HOBBIES.name, false, 2),
+            ActivityEntity("MID", "Neutral", "😐", ActivityCategory.WORK.name, false, 3)
+        )
+        val entries = listOf(
+            entry(today.toString(), 5, "RUN"),
+            entry(today.minusDays(1).toString(), 5, "RUN"),
+            entry(today.minusDays(2).toString(), 3, "MID"),
+            entry(today.minusDays(3).toString(), 1, "DOOM"),
+            entry(today.minusDays(4).toString(), 2, "DOOM")
+        )
+        val stats = DiaryViewModel.computeStats(entries, activities, today)
+        // Overall average = (5+5+3+1+2)/5 = 3.2
+        assertEquals(3.2f, stats.averageMood, 0.0001f)
+        assertEquals(3, stats.activityFrequencies.size)
+
+        val boost = stats.positiveCorrelations.single()
+        assertEquals("RUN", boost.activity.key)
+        assertEquals(2, boost.positiveCount)
+        assertEquals(0, boost.negativeCount)
+        assertEquals(1.8f, boost.deltaFromAverage, 0.0001f)
+
+        val drain = stats.negativeCorrelations.single()
+        assertEquals("DOOM", drain.activity.key)
+        assertEquals(2, drain.negativeCount)
+        assertEquals(-1.7f, drain.deltaFromAverage, 0.0001f)
+    }
+
+    @Test
+    fun computeStats_milestonesUnlockAndCapProgressAtTargets() {
+        val entries = (0L..9L).map { offset ->
+            DiaryEntry(
+                date = today.minusDays(offset).toString(),
+                moodLevel = 4,
+                activitiesCsv = "A1,A2,A3,A4,A5",
+                prompt = "P",
+                note = "Day $offset",
+                createdAt = offset + 1,
+                photoPathsCsv = if (offset == 0L) "pic.jpg" else ""
+            )
+        }
+        val stats = DiaryViewModel.computeStats(entries, emptyList(), today, completedGoalsCount = 1)
+        val byId = stats.milestones.associateBy { it.id }
+
+        assertTrue(byId.getValue("first_entry").unlocked)
+        assertTrue(byId.getValue("streak_7").unlocked)
+        assertEquals(7, byId.getValue("streak_7").current)
+        assertFalse(byId.getValue("streak_30").unlocked)
+        assertEquals(10, byId.getValue("streak_30").current)
+        assertTrue(byId.getValue("entries_10").unlocked)
+        assertFalse(byId.getValue("entries_50").unlocked)
+        assertTrue(byId.getValue("activities_5").unlocked)
+        assertTrue(byId.getValue("photo_1").unlocked)
+        assertTrue(byId.getValue("goal_1").unlocked)
+        assertEquals(1, stats.photoEntryCount)
+    }
 }

@@ -1,11 +1,21 @@
 package com.cosmic.dailydiary.data
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.MoodBad
 import androidx.compose.material.icons.rounded.SentimentDissatisfied
 import androidx.compose.material.icons.rounded.SentimentNeutral
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material.icons.rounded.SentimentVeryDissatisfied
 import androidx.compose.material.icons.rounded.SentimentVerySatisfied
+import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import java.time.LocalDate
@@ -74,11 +84,152 @@ enum class Mood(
     }
 }
 
+object MoodIconCatalog {
+    val entries: List<Pair<String, ImageVector>> = listOf(
+        "very_satisfied" to Icons.Rounded.SentimentVerySatisfied,
+        "satisfied" to Icons.Rounded.SentimentSatisfied,
+        "neutral" to Icons.Rounded.SentimentNeutral,
+        "dissatisfied" to Icons.Rounded.SentimentDissatisfied,
+        "very_dissatisfied" to Icons.Rounded.SentimentVeryDissatisfied,
+        "mood" to Icons.Rounded.Mood,
+        "mood_bad" to Icons.Rounded.MoodBad,
+        "awesome" to Icons.Rounded.AutoAwesome,
+        "sunny" to Icons.Rounded.WbSunny,
+        "favorite" to Icons.Rounded.Favorite,
+        "fire" to Icons.Rounded.LocalFireDepartment,
+        "bolt" to Icons.Rounded.Bolt,
+        "spa" to Icons.Rounded.Spa,
+        "bedtime" to Icons.Rounded.Bedtime,
+        "cloud" to Icons.Rounded.Cloud
+    )
+
+    val colorSwatches: List<Pair<Long, Long>> = listOf(
+        0xFFFF8C42L to 0xFFFFD166L, // Coral / Gold
+        0xFFFFD166L to 0xFFFFEA99L, // Warm Gold
+        0xFF38D39FL to 0xFF7AEAC4L, // Mint Green
+        0xFF2EC4B6L to 0xFF80E5DCL, // Cosmic Teal
+        0xFF4EA8DEL to 0xFF8CCCF2L, // Sky Blue
+        0xFF5E60CEL to 0xFF9C9EEDL, // Indigo Star
+        0xFFA663CCL to 0xFFC99AE4L, // Warm Purple
+        0xFFEF476FL to 0xFFFF7B9BL, // Crimson
+        0xFFE07A5FL to 0xFFF2A68FL, // Terracotta
+        0xFF81B29AL to 0xFFB5D4C5L  // Sage
+    )
+
+    fun iconForKey(key: String): ImageVector =
+        entries.firstOrNull { it.first.equals(key.trim(), ignoreCase = true) }?.second
+            ?: Icons.Rounded.SentimentNeutral
+}
+
+object DefaultMoods {
+    val list: List<MoodEntity> = listOf(
+        MoodEntity(
+            key = "RAD",
+            level = 5,
+            label = "Rad",
+            iconKey = "very_satisfied",
+            colorHex = 0xFFFF8C42L,
+            secondaryColorHex = 0xFFFFD166L,
+            cosmicTag = "Supernova",
+            isDefault = true,
+            isArchived = false,
+            sortOrder = 1
+        ),
+        MoodEntity(
+            key = "GOOD",
+            level = 4,
+            label = "Good",
+            iconKey = "satisfied",
+            colorHex = 0xFF38D39FL,
+            secondaryColorHex = 0xFF7AEAC4L,
+            cosmicTag = "Bright Star",
+            isDefault = true,
+            isArchived = false,
+            sortOrder = 2
+        ),
+        MoodEntity(
+            key = "MEH",
+            level = 3,
+            label = "Meh",
+            iconKey = "neutral",
+            colorHex = 0xFF4EA8DEL,
+            secondaryColorHex = 0xFF8CCCF2L,
+            cosmicTag = "Drifting",
+            isDefault = true,
+            isArchived = false,
+            sortOrder = 3
+        ),
+        MoodEntity(
+            key = "BAD",
+            level = 2,
+            label = "Bad",
+            iconKey = "dissatisfied",
+            colorHex = 0xFFA663CCL,
+            secondaryColorHex = 0xFFC99AE4L,
+            cosmicTag = "Nebula Fog",
+            isDefault = true,
+            isArchived = false,
+            sortOrder = 4
+        ),
+        MoodEntity(
+            key = "AWFUL",
+            level = 1,
+            label = "Awful",
+            iconKey = "very_dissatisfied",
+            colorHex = 0xFFEF476FL,
+            secondaryColorHex = 0xFFFF7B9BL,
+            cosmicTag = "Black Hole",
+            isDefault = true,
+            isArchived = false,
+            sortOrder = 5
+        )
+    )
+}
+
+enum class WritingTemplate(
+    val label: String,
+    val emoji: String,
+    val promptText: String,
+    val starterText: String
+) {
+    KURZGESAGT(
+        label = "Cosmic Prompt",
+        emoji = "🪐",
+        promptText = "",
+        starterText = ""
+    ),
+    GRATITUDE(
+        label = "3-Thing Gratitude",
+        emoji = "🙏",
+        promptText = "Name three tiny things in your corner of the universe that made today brighter.",
+        starterText = "1. \n2. \n3. "
+    ),
+    MORNING(
+        label = "Morning Intention",
+        emoji = "🌅",
+        promptText = "Set a calm, intentional orbit for the day ahead.",
+        starterText = "• Today's main focus: \n• One kind thing I'll do: \n• I'm looking forward to: "
+    ),
+    NIGHT(
+        label = "Night Reflection",
+        emoji = "🌙",
+        promptText = "Unpack today and gently set down anything unfinished before sleep.",
+        starterText = "• Best moment: \n• What drained my energy: \n• Letting go of: \n• Tomorrow's 1% step: "
+    );
+
+    companion object {
+        fun fromName(name: String?): WritingTemplate =
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: KURZGESAGT
+    }
+}
+
 enum class ActivityCategory(val label: String, val emoji: String) {
     HEALTH("Health", "🌿"),
+    SLEEP("Sleep", "😴"),
     SOCIAL("Social", "💬"),
     WORK("Work", "🚀"),
-    HOBBIES("Hobbies", "✨");
+    HOBBIES("Hobbies", "✨"),
+    CHORES("Chores", "🧹");
 
     companion object {
         fun fromName(name: String): ActivityCategory {
@@ -91,34 +242,43 @@ enum class ActivityCategory(val label: String, val emoji: String) {
 object DefaultActivities {
     val list: List<ActivityEntity> = listOf(
         // Health
-        ActivityEntity(key = "SLEEP", label = "Sleep", emoji = "😴", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 1),
-        ActivityEntity(key = "EXERCISE", label = "Exercise", emoji = "🏃", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 2),
-        ActivityEntity(key = "WATER", label = "Hydrate", emoji = "💧", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 3),
-        ActivityEntity(key = "MEDITATE", label = "Meditate", emoji = "🧘", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 4),
-        ActivityEntity(key = "HEALTHY_MEAL", label = "Good Meal", emoji = "🥗", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 5),
+        ActivityEntity(key = "EXERCISE", label = "Exercise", emoji = "🏃", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 1),
+        ActivityEntity(key = "WATER", label = "Hydrate", emoji = "💧", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 2),
+        ActivityEntity(key = "MEDITATE", label = "Meditate", emoji = "🧘", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 3),
+        ActivityEntity(key = "HEALTHY_MEAL", label = "Good Meal", emoji = "🥗", category = ActivityCategory.HEALTH.name, isDefault = true, sortOrder = 4),
+        // Sleep
+        ActivityEntity(key = "SLEEP", label = "Good Sleep", emoji = "😴", category = ActivityCategory.SLEEP.name, isDefault = true, sortOrder = 5),
+        ActivityEntity(key = "EARLY_BED", label = "Early Bed", emoji = "🌙", category = ActivityCategory.SLEEP.name, isDefault = true, sortOrder = 6),
+        ActivityEntity(key = "NAP", label = "Nap", emoji = "💤", category = ActivityCategory.SLEEP.name, isDefault = true, sortOrder = 7),
         // Social
-        ActivityEntity(key = "FRIENDS", label = "Friends", emoji = "👥", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 6),
-        ActivityEntity(key = "FAMILY", label = "Family", emoji = "🏡", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 7),
-        ActivityEntity(key = "DATE", label = "Date", emoji = "❤️", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 8),
-        ActivityEntity(key = "CALL", label = "Call", emoji = "📞", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 9),
+        ActivityEntity(key = "FRIENDS", label = "Friends", emoji = "👥", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 8),
+        ActivityEntity(key = "FAMILY", label = "Family", emoji = "🏡", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 9),
+        ActivityEntity(key = "DATE", label = "Date", emoji = "❤️", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 10),
+        ActivityEntity(key = "CALL", label = "Call", emoji = "📞", category = ActivityCategory.SOCIAL.name, isDefault = true, sortOrder = 11),
         // Work
-        ActivityEntity(key = "WORK", label = "Work", emoji = "💼", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 10),
-        ActivityEntity(key = "STUDY", label = "Study", emoji = "📚", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 11),
-        ActivityEntity(key = "CODING", label = "Deep Work", emoji = "💻", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 12),
-        ActivityEntity(key = "MEETING", label = "Meetings", emoji = "📅", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 13),
+        ActivityEntity(key = "WORK", label = "Work", emoji = "💼", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 12),
+        ActivityEntity(key = "STUDY", label = "Study", emoji = "📚", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 13),
+        ActivityEntity(key = "CODING", label = "Deep Work", emoji = "💻", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 14),
+        ActivityEntity(key = "MEETING", label = "Meetings", emoji = "📅", category = ActivityCategory.WORK.name, isDefault = true, sortOrder = 15),
         // Hobbies
-        ActivityEntity(key = "GAMING", label = "Gaming", emoji = "🎮", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 14),
-        ActivityEntity(key = "MUSIC", label = "Music", emoji = "🎧", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 15),
-        ActivityEntity(key = "READING", label = "Reading", emoji = "📖", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 16),
-        ActivityEntity(key = "RELAX", label = "Relax", emoji = "🛋️", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 17),
-        ActivityEntity(key = "CREATIVE", label = "Create", emoji = "🎨", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 18)
+        ActivityEntity(key = "GAMING", label = "Gaming", emoji = "🎮", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 16),
+        ActivityEntity(key = "MUSIC", label = "Music", emoji = "🎧", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 17),
+        ActivityEntity(key = "READING", label = "Reading", emoji = "📖", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 18),
+        ActivityEntity(key = "RELAX", label = "Relax", emoji = "🛋️", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 19),
+        ActivityEntity(key = "CREATIVE", label = "Create", emoji = "🎨", category = ActivityCategory.HOBBIES.name, isDefault = true, sortOrder = 20),
+        // Chores
+        ActivityEntity(key = "CLEANING", label = "Cleaning", emoji = "🧹", category = ActivityCategory.CHORES.name, isDefault = true, sortOrder = 21),
+        ActivityEntity(key = "COOKING", label = "Cooking", emoji = "🍳", category = ActivityCategory.CHORES.name, isDefault = true, sortOrder = 22),
+        ActivityEntity(key = "ERRANDS", label = "Errands", emoji = "🛒", category = ActivityCategory.CHORES.name, isDefault = true, sortOrder = 23),
+        ActivityEntity(key = "LAUNDRY", label = "Laundry", emoji = "🧺", category = ActivityCategory.CHORES.name, isDefault = true, sortOrder = 24)
     )
 
     val emojiChoices: List<String> = listOf(
         "⭐", "🔥", "⚡", "🌱", "☀️", "🌙", "☕", "🍵",
         "🚶", "🚴", "🏋️", "🏊", "🧠", "✍️", "🎵", "🎬",
-        "📷", "🧩", "🍳", "🛒", "🧹", "🐶", "🐱", "🌳",
-        "✈️", "🚗", "💰", "🎯", "🛠️", "🧪", "🪐", "🎁"
+        "📷", "🧩", "🍳", "🛒", "🧹", "🧺", "🐶", "🐱",
+        "🌳", "✈️", "🚗", "💰", "🎯", "🛠️", "🧪", "🪐",
+        "🎁", "💤", "😴", "🛁", "🧘", "📖", "🎮", "🪴"
     )
 }
 

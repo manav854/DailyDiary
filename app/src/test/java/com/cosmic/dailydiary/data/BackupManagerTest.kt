@@ -52,7 +52,7 @@ class BackupManagerTest {
         val json = BackupManager.exportToJson(entries, activities, exportedAt)
         val root = JSONObject(json)
         assertEquals("DailyDiary", root.getString("app"))
-        assertEquals(2, root.getInt("version"))
+        assertEquals(3, root.getInt("version"))
         assertEquals(exportedAt, root.getLong("exportedAt"))
 
         val imported = BackupManager.importFromJson(json)
@@ -213,5 +213,129 @@ class BackupManagerTest {
         assertEquals(1234L, payload.exportedAt)
         assertTrue(payload.entries.isEmpty())
         assertTrue(payload.activities.isEmpty())
+        assertTrue(payload.moods.isEmpty())
+        assertTrue(payload.goals.isEmpty())
+        assertTrue(payload.reminders.isEmpty())
+    }
+
+    @Test
+    fun exportAndImportV3_roundTripsMoodsGoalsRemindersArchiveAndRichEntryFields() {
+        val moods = listOf(
+            MoodEntity(
+                key = "FLOW",
+                level = 5,
+                label = "In Flow",
+                iconKey = "awesome",
+                colorHex = 0xFFFF8C42L,
+                secondaryColorHex = 0xFFFFD166L,
+                cosmicTag = "Orbital Peak",
+                isDefault = false,
+                isArchived = false,
+                sortOrder = 6
+            )
+        )
+        val activities = listOf(
+            ActivityEntity(
+                key = "CLEANING",
+                label = "Cleaning",
+                emoji = "🧹",
+                category = ActivityCategory.CHORES.name,
+                isDefault = true,
+                sortOrder = 21,
+                isArchived = true
+            )
+        )
+        val goals = listOf(
+            GoalEntity(
+                id = "GOAL_1",
+                title = "Exercise 4x/week",
+                activityKey = "EXERCISE",
+                period = GoalPeriod.WEEKLY.name,
+                targetCount = 4,
+                isArchived = false,
+                createdAt = 5000L
+            )
+        )
+        val reminders = listOf(
+            ReminderEntity(
+                id = 99L,
+                label = "Evening Wrap",
+                hour = 21,
+                minute = 30,
+                isEnabled = true,
+                createdAt = 6000L
+            )
+        )
+        val entries = listOf(
+            DiaryEntry(
+                id = 12L,
+                date = "2026-12-30",
+                moodLevel = 5,
+                activitiesCsv = "CLEANING",
+                prompt = "Gratitude?",
+                note = "Spotless desk!",
+                createdAt = 7000L,
+                photoPathsCsv = "photo1.jpg,photo2.jpg",
+                customMoodKey = "FLOW",
+                templateId = WritingTemplate.GRATITUDE.name
+            )
+        )
+
+        val json = BackupManager.exportToJson(
+            entries = entries,
+            activities = activities,
+            exportedAt = 9000L,
+            moods = moods,
+            goals = goals,
+            reminders = reminders
+        )
+        val imported = BackupManager.importFromJson(json)
+        assertEquals(moods, imported.moods)
+        assertEquals(activities, imported.activities)
+        assertEquals(goals, imported.goals)
+        // Reminder IDs reset to 0 on import so Room assigns fresh IDs
+        assertEquals(listOf(reminders.single().copy(id = 0L)), imported.reminders)
+        assertEquals(listOf(entries.single().copy(id = 0L)), imported.entries)
+    }
+
+    @Test
+    fun importFromJson_stripsPhotoPathTraversalAndClampsGoalAndReminderBounds() {
+        val json = """
+            {
+              "version": 3,
+              "goals": [
+                { "id": "G1", "title": "Read", "activityKey": "READING", "period": "invalid", "targetCount": 99 },
+                { "id": "G1", "title": "Dup", "activityKey": "READING", "period": "DAILY", "targetCount": 2 }
+              ],
+              "reminders": [
+                { "label": " ", "hour": 29, "minute": -4, "isEnabled": "true" }
+              ],
+              "entries": [
+                {
+                  "date": "2026-12-30",
+                  "moodLevel": 4,
+                  "photoPathsCsv": "valid.jpg,../secret.jpg,sub/dir.jpg,a\\b.jpg,valid.jpg",
+                  "customMoodKey": " GOOD ",
+                  "templateId": " MORNING "
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val payload = BackupManager.importFromJson(json)
+        assertEquals(1, payload.goals.size)
+        assertEquals(GoalPeriod.WEEKLY.name, payload.goals.single().period)
+        assertEquals(30, payload.goals.single().targetCount)
+
+        val rem = payload.reminders.single()
+        assertEquals("Daily Check-in", rem.label)
+        assertEquals(23, rem.hour)
+        assertEquals(0, rem.minute)
+        assertTrue(rem.isEnabled)
+
+        val entry = payload.entries.single()
+        assertEquals("valid.jpg", entry.photoPathsCsv)
+        assertEquals("GOOD", entry.customMoodKey)
+        assertEquals("MORNING", entry.templateId)
     }
 }

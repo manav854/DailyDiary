@@ -2,8 +2,10 @@ package com.cosmic.dailydiary.ui.screens
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,17 +30,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,9 +60,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cosmic.dailydiary.data.Mood
+import com.cosmic.dailydiary.ui.ActivityCorrelation
+import com.cosmic.dailydiary.ui.MilestoneBadge
 import com.cosmic.dailydiary.ui.StatsUiState
 import com.cosmic.dailydiary.ui.TrendPoint
 import com.cosmic.dailydiary.ui.components.GlassCard
@@ -79,6 +88,7 @@ import java.util.Locale
 @Composable
 fun StatsScreen(
     stats: StatsUiState,
+    bottomContentPadding: Dp = 116.dp,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -86,8 +96,9 @@ fun StatsScreen(
     val today = rememberCurrentDate()
     val scrollState = rememberScrollState()
     var heatmapMode by remember { mutableStateOf("YEAR") } // YEAR or MONTH
-    var trendRange by remember { mutableIntStateOf(30) } // 7 or 30
+    var trendRange by remember { mutableStateOf("30D") } // 7D, 30D, MONTH
     var selectedInsightMood by remember { mutableStateOf(Mood.RAD) }
+    var inspectedPixel by remember { mutableStateOf<Pair<LocalDate, Float?>?>(null) }
 
     val availableInsightMoods = remember(stats.topActivitiesByMood) {
         Mood.entries.filter { stats.topActivitiesByMood.containsKey(it) }
@@ -98,39 +109,29 @@ fun StatsScreen(
         availableInsightMoods.firstOrNull()
     }
 
+    val streakTextColor = if (palette.isDark) MoodRadCoral else FlameTextLight
+    val unlockedCount = remember(stats.milestones) { stats.milestones.count { it.unlocked } }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .statusBarsPadding()
-            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 112.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Column {
-            Text(
-                text = "INSIGHTS",
-                style = MaterialTheme.typography.labelMedium,
-                color = accent
-            )
-            Text(
-                text = "Cosmic Stats",
-                style = MaterialTheme.typography.displaySmall,
-                color = palette.textPrimary
-            )
+            Text("INSIGHTS", style = MaterialTheme.typography.labelMedium, color = accent)
+            Text("Cosmic Stats", style = MaterialTheme.typography.displaySmall, color = palette.textPrimary)
         }
 
-        // Asymmetric Bento KPI Row: Featured Streak + Average Mood
-        val streakTextColor = if (palette.isDark) MoodRadCoral else FlameTextLight
+        // Asymmetric Bento KPI Row
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Max),
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             GlassCard(
-                modifier = Modifier
-                    .weight(1.15f)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(1.12f).fillMaxHeight(),
                 shape = RoundedCornerShape(28.dp),
                 accentTint = MoodRadCoral,
                 contentPadding = 16.dp
@@ -142,58 +143,33 @@ fun StatsScreen(
                         .background(Brush.linearGradient(listOf(MoodRadCoral, MoodRadGold))),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = MoodOnColor,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = MoodOnColor, modifier = Modifier.size(22.dp))
                 }
-                Text(
-                    text = "${stats.currentStreak}d",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = streakTextColor
-                )
-                Text(
-                    text = "Current Streak",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Best: ${stats.longestStreak} days",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.textMuted
-                )
+                Text("${stats.currentStreak}d", style = MaterialTheme.typography.displaySmall, color = streakTextColor)
+                Text("Current Streak", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                Text("Best: ${stats.longestStreak} days", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
             }
 
             val avgMoodEnum = if (stats.totalEntries > 0 && stats.averageMood.isFinite()) {
                 Mood.fromAverage(stats.averageMood.toDouble())
             } else null
-            val avgTintColor = avgMoodEnum?.color ?: accent
+            val avgBaseColor = avgMoodEnum?.color ?: accent
             val avgTextColor = avgMoodEnum?.readableColor(palette.isDark) ?: accent
 
             GlassCard(
-                modifier = Modifier
-                    .weight(0.9f)
-                    .fillMaxHeight(),
+                modifier = Modifier.weight(0.92f).fillMaxHeight(),
                 shape = RoundedCornerShape(24.dp),
-                accentTint = avgTintColor,
+                accentTint = avgBaseColor,
                 contentPadding = 16.dp
             ) {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(avgTintColor.copy(alpha = 0.22f)),
+                        .background(avgBaseColor.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = avgMoodEnum?.icon ?: Icons.Rounded.Star,
-                        contentDescription = null,
-                        tint = avgTextColor,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Icon(avgMoodEnum?.icon ?: Icons.Rounded.Star, contentDescription = null, tint = avgTextColor, modifier = Modifier.size(22.dp))
                 }
                 Text(
                     text = if (stats.totalEntries > 0 && stats.averageMood.isFinite()) {
@@ -208,15 +184,11 @@ fun StatsScreen(
                     color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = "${stats.totalEntries} entries · ${stats.totalDaysLogged} days",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.textMuted
-                )
+                Text("${stats.totalEntries} entries · ${stats.totalDaysLogged} days", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
             }
         }
 
-        // Smooth Mood Trend Line Chart
+        // Mood Trend Line Chart (7D / 30D / Month)
         GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -226,52 +198,40 @@ fun StatsScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp)
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ShowChart,
-                        contentDescription = null,
-                        tint = accent
-                    )
-                    Text(
-                        text = "Mood Trend",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null, tint = accent)
+                    Text("Mood Trend", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(7, 30).forEach { range ->
-                        val selected = trendRange == range
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("7D" to "7D", "30D" to "30D", "MONTH" to "Mo").forEach { (key, label) ->
+                        val selected = trendRange == key
                         Surface(
                             color = if (selected) accent else palette.glassChipFill,
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.clickable { trendRange = range }
+                            modifier = Modifier.clickable { trendRange = key }
                         ) {
                             Text(
-                                text = "${range}D",
+                                text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) palette.onAccent else palette.textSecondary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
 
-            val points = if (trendRange == 7) stats.trend7Days else stats.trend30Days
-            MoodTrendLineChart(
-                points = points,
-                accentColor = accent
-            )
+            val points = when (trendRange) {
+                "7D" -> stats.trend7Days
+                "MONTH" -> stats.trendMonth
+                else -> stats.trend30Days
+            }
+            MoodTrendLineChart(points = points, accentColor = accent)
         }
 
-        // Year in Pixels / Monthly Mood Heatmap
+        // Year in Pixels (12×31 interactive!) / Monthly Heatmap
         GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -281,15 +241,9 @@ fun StatsScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp)
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GridView,
-                        contentDescription = null,
-                        tint = accent
-                    )
+                    Icon(Icons.Rounded.GridView, contentDescription = null, tint = accent)
                     Text(
                         text = if (heatmapMode == "YEAR") "Year in Pixels" else "Month Heatmap",
                         style = MaterialTheme.typography.titleLarge,
@@ -310,9 +264,8 @@ fun StatsScreen(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) palette.onAccent else palette.textSecondary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                maxLines = 1
                             )
                         }
                     }
@@ -322,12 +275,14 @@ fun StatsScreen(
             if (heatmapMode == "YEAR") {
                 YearInPixelsGrid(
                     year = today.year,
-                    dayAverages = stats.dayAverages
+                    dayAverages = stats.dayAverages,
+                    onTapPixel = { date, avg -> inspectedPixel = date to avg }
                 )
             } else {
                 MonthlyHeatmapGrid(
                     month = YearMonth.from(today),
-                    dayAverages = stats.dayAverages
+                    dayAverages = stats.dayAverages,
+                    onTapPixel = { date, avg -> inspectedPixel = date to avg }
                 )
             }
 
@@ -337,23 +292,42 @@ fun StatsScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Mood.entries.reversed().forEach { mood ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(mood.color)
-                        )
-                        Text(
-                            text = mood.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.textMuted,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(modifier = Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(mood.color))
+                        Text(mood.label, style = MaterialTheme.typography.labelMedium, color = palette.textMuted, maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        // Activity-Mood Correlation
+        if (stats.positiveCorrelations.isNotEmpty() || stats.negativeCorrelations.isNotEmpty()) {
+            GlassCard {
+                Text("Activity–Mood Correlation", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                Text(
+                    text = "Activities linked to higher vs. lower moods relative to your average",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+
+                if (stats.positiveCorrelations.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = null, tint = Mood.GOOD.readableColor(palette.isDark), modifier = Modifier.size(18.dp))
+                        Text("MOOD BOOSTERS", style = MaterialTheme.typography.labelMedium, color = Mood.GOOD.readableColor(palette.isDark))
+                    }
+                    stats.positiveCorrelations.forEach { corr ->
+                        CorrelationRow(corr = corr, isPositive = true)
+                    }
+                }
+
+                if (stats.negativeCorrelations.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.TrendingDown, contentDescription = null, tint = Mood.AWFUL.readableColor(palette.isDark), modifier = Modifier.size(18.dp))
+                        Text("ASSOCIATED WITH LOWER MOODS", style = MaterialTheme.typography.labelMedium, color = Mood.AWFUL.readableColor(palette.isDark))
+                    }
+                    stats.negativeCorrelations.forEach { corr ->
+                        CorrelationRow(corr = corr, isPositive = false)
                     }
                 }
             }
@@ -361,36 +335,16 @@ fun StatsScreen(
 
         // Mood Breakdown Animated Bars
         GlassCard {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoGraph,
-                    contentDescription = null,
-                    tint = accent
-                )
-                Text(
-                    text = "Mood Breakdown",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.AutoGraph, contentDescription = null, tint = accent)
+                Text("Mood Breakdown", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
             }
 
             val maxCount = (stats.moodCounts.values.maxOrNull() ?: 1).coerceAtLeast(1)
-
             Mood.entries.forEach { mood ->
                 val count = stats.moodCounts[mood] ?: 0
-                val targetFraction = if (stats.totalEntries == 0) {
-                    0f
-                } else {
-                    (count.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
-                }
-                val percent = if (stats.totalEntries == 0) {
-                    0
-                } else {
-                    ((count * 100f) / stats.totalEntries).toInt().coerceIn(0, 100)
-                }
+                val targetFraction = if (stats.totalEntries == 0) 0f else (count.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
+                val percent = if (stats.totalEntries == 0) 0 else ((count * 100f) / stats.totalEntries).toInt().coerceIn(0, 100)
                 val animatedFraction by animateFloatAsState(
                     targetValue = targetFraction,
                     animationSpec = tween(durationMillis = 550),
@@ -402,65 +356,63 @@ fun StatsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = mood.icon,
-                        contentDescription = mood.label,
-                        tint = mood.readableColor(palette.isDark),
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = mood.label,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.width(48.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.glassChipFill)
-                    ) {
+                    Icon(mood.icon, contentDescription = mood.label, tint = mood.readableColor(palette.isDark), modifier = Modifier.size(22.dp))
+                    Text(mood.label, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, maxLines = 1, modifier = Modifier.width(48.dp))
+                    Box(modifier = Modifier.weight(1f).height(14.dp).clip(RoundedCornerShape(50)).background(palette.glassChipFill)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(animatedFraction.coerceIn(0f, 1f))
                                 .clip(RoundedCornerShape(50))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(mood.color, mood.secondaryColor)
-                                    )
-                                )
+                                .background(Brush.horizontalGradient(listOf(mood.color, mood.secondaryColor)))
                         )
                     }
-                    Text(
-                        text = "$count ($percent%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.width(62.dp)
-                    )
+                    Text("$count ($percent%)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = palette.textSecondary, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.width(62.dp))
                 }
             }
         }
 
-        // Top Activities by Mood Insights
+        // Activity Frequency Counter
+        if (stats.activityFrequencies.isNotEmpty()) {
+            GlassCard {
+                Text("Activity Frequency", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                val maxAct = (stats.activityFrequencies.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1)
+                stats.activityFrequencies.take(10).forEach { insight ->
+                    val frac = (insight.count.toFloat() / maxAct.toFloat()).coerceIn(0f, 1f)
+                    val animFrac by animateFloatAsState(frac, tween(450), label = "freq_${insight.activity.key}")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${insight.activity.emoji} ${insight.activity.label}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.width(106.dp)
+                        )
+                        Box(modifier = Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(50)).background(palette.glassChipFill)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(animFrac)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(accent)
+                            )
+                        }
+                        Text("${insight.count}×", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accent, textAlign = TextAlign.End, modifier = Modifier.width(34.dp))
+                    }
+                }
+            }
+        }
+
+        // Top Activities by Mood
         if (availableInsightMoods.isNotEmpty() && activeInsightMood != null) {
             GlassCard(accentTint = activeInsightMood.color) {
-                Text(
-                    text = "Top Activities by Mood",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Text("Top Activities by Mood", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     availableInsightMoods.forEach { mood ->
                         val selected = mood == activeInsightMood
                         Surface(
@@ -473,16 +425,13 @@ fun StatsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) MoodOnColor else palette.textSecondary,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
-
-                val moodInsights = stats.topActivitiesByMood[activeInsightMood].orEmpty()
-                moodInsights.forEach { insight ->
+                val activeCountColor = activeInsightMood.readableColor(palette.isDark)
+                stats.topActivitiesByMood[activeInsightMood].orEmpty().forEach { insight ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -492,64 +441,193 @@ fun StatsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "${insight.activity.emoji}  ${insight.activity.label}",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        )
-                        Text(
-                            text = "${insight.count}×",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = activeInsightMood.readableColor(palette.isDark),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Text("${insight.activity.emoji}  ${insight.activity.label}", style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+                        Text("${insight.count}×", style = MaterialTheme.typography.titleMedium, color = activeCountColor, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
-        // Overall Top Activities
-        if (stats.topActivities.isNotEmpty()) {
+        // Milestone Badges Grid
+        if (stats.milestones.isNotEmpty()) {
             GlassCard {
-                Text(
-                    text = "Most Logged Activities",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    stats.topActivities.forEach { insight ->
-                        GlassPillSurface(shape = RoundedCornerShape(14.dp)) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "${insight.activity.emoji} ${insight.activity.label}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${insight.count}×",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = accent
-                                )
-                            }
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = MoodRadGold)
+                        Text("Milestones", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    }
+                    GlassPillSurface(accentTint = accent) {
+                        Text(
+                            text = "$unlockedCount / ${stats.milestones.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    maxItemsInEachRow = 3,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    stats.milestones.forEach { badge ->
+                        MilestoneTile(badge = badge, modifier = Modifier.weight(1f))
                     }
                 }
             }
+        }
+    }
+
+    inspectedPixel?.let { (date, avg) ->
+        val dateText = date.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
+        AlertDialog(
+            onDismissRequest = { inspectedPixel = null },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text(dateText, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    if (avg != null) {
+                        val mood = Mood.fromAverage(avg.toDouble())
+                        "Average mood: ${mood.label} (${String.format(Locale.getDefault(), "%.2f", avg)} / 5.0)"
+                    } else {
+                        "No entries logged on this day."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { inspectedPixel = null }) {
+                    Text("Close", color = accent)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CorrelationRow(
+    corr: ActivityCorrelation,
+    isPositive: Boolean
+) {
+    val palette = LocalDiaryPalette.current
+    val deltaColor = if (isPositive) Mood.GOOD.readableColor(palette.isDark) else Mood.AWFUL.readableColor(palette.isDark)
+    val sign = if (corr.deltaFromAverage >= 0f) "+" else ""
+    val total = corr.totalEntries.coerceAtLeast(1).toFloat()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.glassChipFill)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "${corr.activity.emoji} ${corr.activity.label} (${corr.totalEntries})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            )
+            Text(
+                text = "${String.format(Locale.getDefault(), "%.1f", corr.averageMood)} ($sign${String.format(Locale.getDefault(), "%.1f", corr.deltaFromAverage)})",
+                style = MaterialTheme.typography.labelMedium,
+                color = deltaColor,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        // Positive / Neutral / Negative stacked bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(50))
+        ) {
+            if (corr.positiveCount > 0) {
+                Box(modifier = Modifier.weight(corr.positiveCount / total).fillMaxHeight().background(Mood.GOOD.color))
+            }
+            if (corr.neutralCount > 0) {
+                Box(modifier = Modifier.weight(corr.neutralCount / total).fillMaxHeight().background(Mood.MEH.color))
+            }
+            if (corr.negativeCount > 0) {
+                Box(modifier = Modifier.weight(corr.negativeCount / total).fillMaxHeight().background(Mood.AWFUL.color))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MilestoneTile(
+    badge: MilestoneBadge,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalDiaryPalette.current
+    val accent = LocalAccentColor.current
+    val progress = if (badge.target <= 0) 1f else (badge.current.toFloat() / badge.target.toFloat()).coerceIn(0f, 1f)
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (badge.unlocked) accent.copy(alpha = if (palette.isDark) 0.18f else 0.12f) else palette.glassChipFill)
+            .border(
+                BorderStroke(
+                    width = if (badge.unlocked) 1.2.dp else 0.5.dp,
+                    color = if (badge.unlocked) accent.copy(alpha = 0.65f) else palette.borderSubtle
+                ),
+                RoundedCornerShape(16.dp)
+            )
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = badge.emoji,
+            fontSize = 24.sp,
+            modifier = if (badge.unlocked) Modifier else Modifier.background(Color.Transparent)
+        )
+        Text(
+            text = badge.title,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (badge.unlocked) palette.textPrimary else palette.textMuted,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            lineHeight = 13.sp,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!badge.unlocked) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.borderSubtle)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(progress)
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.7f))
+                )
+            }
+            Text("${badge.current}/${badge.target}", fontSize = 9.sp, color = palette.textMuted)
+        } else {
+            Text("Unlocked", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.statusGreen)
         }
     }
 }
@@ -560,8 +638,8 @@ private fun MoodTrendLineChart(
     accentColor: Color
 ) {
     val palette = LocalDiaryPalette.current
-    val validPoints = remember(points) { points.filter { it.averageMood.isFinite() } }
-    if (validPoints.isEmpty()) {
+    val finitePoints = remember(points) { points.filter { it.averageMood.isFinite() } }
+    if (finitePoints.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -570,19 +648,12 @@ private fun MoodTrendLineChart(
                 .background(palette.glassChipFill),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = "Log a few days to reveal your mood curve!",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
+            Text("Log a few days to reveal your mood curve!", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp))
         }
         return
     }
 
     val dateFormatter = remember { DateTimeFormatter.ofPattern("MMM d") }
-
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Canvas(
             modifier = Modifier
@@ -598,20 +669,11 @@ private fun MoodTrendLineChart(
 
             for (level in 1..5) {
                 val y = height - ((level - minY) / (maxY - minY)) * height
-                drawLine(
-                    color = palette.borderSubtle.copy(alpha = 0.7f),
-                    start = Offset(0f, y),
-                    end = Offset(width, y),
-                    strokeWidth = 1.dp.toPx()
-                )
+                drawLine(color = palette.borderSubtle.copy(alpha = 0.7f), start = Offset(0f, y), end = Offset(width, y), strokeWidth = 1.dp.toPx())
             }
 
-            val coords = validPoints.mapIndexed { idx, point ->
-                val x = if (validPoints.size == 1) {
-                    width / 2f
-                } else {
-                    (idx.toFloat() / (validPoints.size - 1).toFloat()) * width
-                }
+            val coords = finitePoints.mapIndexed { idx, point ->
+                val x = if (finitePoints.size == 1) width / 2f else (idx.toFloat() / (finitePoints.size - 1).toFloat()) * width
                 val clamped = point.averageMood.coerceIn(minY, maxY)
                 val y = height - ((clamped - minY) / (maxY - minY)) * height
                 Offset(x, y)
@@ -627,58 +689,29 @@ private fun MoodTrendLineChart(
                         cubicTo(controlX, p0.y, controlX, p1.y, p1.x, p1.y)
                     }
                 }
-
                 val fillPath = Path().apply {
                     addPath(linePath)
                     lineTo(coords.last().x, height)
                     lineTo(coords.first().x, height)
                     close()
                 }
-
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(accentColor.copy(alpha = 0.34f), Color.Transparent)
-                    )
-                )
-
-                drawPath(
-                    path = linePath,
-                    color = accentColor,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                )
+                drawPath(path = fillPath, brush = Brush.verticalGradient(colors = listOf(accentColor.copy(alpha = 0.34f), Color.Transparent)))
+                drawPath(path = linePath, color = accentColor, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
             }
 
             coords.forEachIndexed { idx, offset ->
-                val pointMood = Mood.fromAverage(validPoints[idx].averageMood.toDouble())
-                drawCircle(
-                    color = palette.surface,
-                    radius = 6.dp.toPx(),
-                    center = offset
-                )
-                drawCircle(
-                    color = pointMood.color,
-                    radius = 4.5.dp.toPx(),
-                    center = offset
-                )
+                val pointMood = Mood.fromAverage(finitePoints[idx].averageMood.toDouble())
+                drawCircle(color = palette.background, radius = 6.dp.toPx(), center = offset)
+                drawCircle(color = pointMood.color, radius = 4.5.dp.toPx(), center = offset)
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = if (validPoints.size == 1) Arrangement.Center else Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = validPoints.first().date.format(dateFormatter),
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.textMuted
-            )
-            if (validPoints.size > 1) {
-                Text(
-                    text = validPoints.last().date.format(dateFormatter),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.textMuted
-                )
+        if (finitePoints.size == 1) {
+            Text(finitePoints.first().date.format(dateFormatter), style = MaterialTheme.typography.labelMedium, color = palette.textMuted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        } else {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(finitePoints.first().date.format(dateFormatter), style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                Text(finitePoints.last().date.format(dateFormatter), style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
             }
         }
     }
@@ -687,42 +720,25 @@ private fun MoodTrendLineChart(
 @Composable
 private fun YearInPixelsGrid(
     year: Int,
-    dayAverages: Map<LocalDate, Float>
+    dayAverages: Map<LocalDate, Float>,
+    onTapPixel: (LocalDate, Float?) -> Unit
 ) {
-    val palette = LocalDiaryPalette.current
     val hScroll = rememberScrollState()
+    val palette = LocalDiaryPalette.current
     val monthLetters = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(hScroll),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(hScroll),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Spacer(modifier = Modifier.width(22.dp))
             monthLetters.forEach { letter ->
-                Text(
-                    text = letter,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textMuted,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.width(18.dp)
-                )
+                Text(letter, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.textMuted, textAlign = TextAlign.Center, modifier = Modifier.width(18.dp))
             }
         }
-
         for (day in 1..31) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (day == 1 || day % 5 == 0) day.toString() else "",
                     fontSize = 9.sp,
@@ -743,6 +759,7 @@ private fun YearInPixelsGrid(
                                 .size(18.dp)
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(pixelColor)
+                                .clickable { onTapPixel(date, avg) }
                         )
                     } else {
                         Spacer(modifier = Modifier.size(18.dp))
@@ -756,7 +773,8 @@ private fun YearInPixelsGrid(
 @Composable
 private fun MonthlyHeatmapGrid(
     month: YearMonth,
-    dayAverages: Map<LocalDate, Float>
+    dayAverages: Map<LocalDate, Float>,
+    onTapPixel: (LocalDate, Float?) -> Unit
 ) {
     val palette = LocalDiaryPalette.current
     val label = remember(month) {
@@ -768,16 +786,9 @@ private fun MonthlyHeatmapGrid(
     val rows = (leading + daysInMonth + 6) / 7
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.textSecondary
-        )
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
         for (row in 0 until rows) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (col in 0 until 7) {
                     val d = row * 7 + col - leading + 1
                     if (d in 1..daysInMonth) {
@@ -789,16 +800,11 @@ private fun MonthlyHeatmapGrid(
                                 .weight(1f)
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(bg),
+                                .background(bg)
+                                .clickable { onTapPixel(date, avg) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = d.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = if (avg != null) MoodOnColor else palette.textMuted
-                            )
+                            Text(d.toString(), style = MaterialTheme.typography.labelMedium, color = if (avg != null) MoodOnColor else palette.textMuted, maxLines = 1)
                         }
                     } else {
                         Spacer(modifier = Modifier.weight(1f))

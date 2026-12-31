@@ -1,15 +1,18 @@
 package com.cosmic.dailydiary.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,8 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,21 +45,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.DefaultActivities
 import com.cosmic.dailydiary.data.DiaryEntry
+import com.cosmic.dailydiary.data.Mood
+import com.cosmic.dailydiary.data.MoodEntity
+import com.cosmic.dailydiary.data.MoodIconCatalog
+import com.cosmic.dailydiary.data.PhotoStorageManager
 import com.cosmic.dailydiary.ui.DiaryViewModel
 import com.cosmic.dailydiary.ui.theme.DestructiveRed
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
@@ -64,6 +82,121 @@ import com.cosmic.dailydiary.ui.theme.readableColor
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+@Composable
+fun LocalPhotoThumbnail(
+    fileName: String,
+    size: Dp = 76.dp,
+    onClick: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val palette = LocalDiaryPalette.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = fileName) {
+        value = PhotoStorageManager.loadBitmap(context, fileName, maxSizePx = 360)
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.glassChipFill)
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = "Entry photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Image,
+                contentDescription = null,
+                tint = palette.textMuted,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove photo",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PhotoViewerDialog(
+    fileName: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = fileName) {
+        value = PhotoStorageManager.loadBitmap(context, fileName, maxSizePx = 1280)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            val loaded = bitmap
+            if (loaded != null) {
+                Image(
+                    bitmap = loaded,
+                    contentDescription = "Attached photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                )
+            } else {
+                Text("Photo unavailable", color = Color.White)
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(24.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close",
+                    tint = Color.White
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EntryCard(
@@ -71,13 +204,22 @@ fun EntryCard(
     activityMap: Map<String, ActivityEntity>,
     onEdit: (DiaryEntry) -> Unit,
     onDelete: (DiaryEntry) -> Unit,
+    moodMap: Map<String, MoodEntity> = emptyMap(),
     showDate: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val mood = entry.mood
+    val customMood = moodMap[entry.customMoodKey]
     val palette = LocalDiaryPalette.current
-    val moodForeground = mood.readableColor(palette.isDark)
     var confirmDelete by remember { mutableStateOf(false) }
+    var viewingPhoto by remember { mutableStateOf<String?>(null) }
+
+    val displayMoodLabel = customMood?.label ?: mood.label
+    val displayMoodTag = customMood?.cosmicTag?.takeIf { it.isNotBlank() } ?: mood.cosmicTag
+    val displayMoodIcon = customMood?.let { MoodIconCatalog.iconForKey(it.iconKey) } ?: mood.icon
+    val baseMoodColor = customMood?.let { Color(it.colorHex) } ?: mood.color
+    val moodColor = if (customMood != null) baseMoodColor else mood.readableColor(palette.isDark)
+    val deleteTint = if (palette.isDark) MoodAwfulCrimson else DestructiveRed
 
     val displayDate = remember(entry.date) {
         runCatching {
@@ -91,7 +233,7 @@ fun EntryCard(
     GlassCard(
         modifier = modifier,
         shape = RoundedCornerShape(22.dp),
-        accentTint = mood.color,
+        accentTint = baseMoodColor,
         contentPadding = 16.dp
     ) {
         Row(
@@ -102,22 +244,20 @@ fun EntryCard(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 4.dp)
+                modifier = Modifier.weight(1f)
             ) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(mood.color.copy(alpha = if (palette.isDark) 0.22f else 0.16f))
-                        .border(1.5.dp, if (palette.isDark) mood.color else moodForeground.copy(alpha = 0.65f), CircleShape),
+                        .background(baseMoodColor.copy(alpha = if (palette.isDark) 0.22f else 0.16f))
+                        .border(1.5.dp, baseMoodColor, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = mood.icon,
-                        contentDescription = null,
-                        tint = moodForeground,
+                        imageVector = displayMoodIcon,
+                        contentDescription = displayMoodLabel,
+                        tint = if (palette.isDark) baseMoodColor else moodColor,
                         modifier = Modifier.size(26.dp)
                     )
                 }
@@ -127,20 +267,22 @@ fun EntryCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = mood.label,
+                            text = displayMoodLabel,
                             style = MaterialTheme.typography.titleMedium,
-                            color = moodForeground,
+                            color = moodColor,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = "• ${mood.cosmicTag}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (displayMoodTag.isNotBlank()) {
+                            Text(
+                                text = "• $displayMoodTag",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -165,8 +307,7 @@ fun EntryCard(
                             text = displayTime,
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.textSecondary,
-                            maxLines = 1,
-                            softWrap = false
+                            maxLines = 1
                         )
                     }
                 }
@@ -190,7 +331,7 @@ fun EntryCard(
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Delete entry",
-                        tint = if (palette.isDark) MoodAwfulCrimson.copy(alpha = 0.90f) else DestructiveRed,
+                        tint = deleteTint,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -205,7 +346,7 @@ fun EntryCard(
                 entry.activityKeys.forEach { key ->
                     val act = activityMap[key]
                     val emoji = act?.emoji ?: "⭐"
-                    val label = act?.label ?: key.lowercase().replaceFirstChar { it.uppercase() }
+                    val label = act?.label ?: key.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
                     Surface(
                         color = palette.glassChipFill,
                         shape = RoundedCornerShape(50),
@@ -220,6 +361,23 @@ fun EntryCard(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
+                }
+            }
+        }
+
+        if (entry.photoPaths.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                entry.photoPaths.forEach { fileName ->
+                    LocalPhotoThumbnail(
+                        fileName = fileName,
+                        size = 76.dp,
+                        onClick = { viewingPhoto = fileName }
+                    )
                 }
             }
         }
@@ -240,6 +398,10 @@ fun EntryCard(
                 color = palette.textPrimary
             )
         }
+    }
+
+    viewingPhoto?.let { file ->
+        PhotoViewerDialog(fileName = file, onDismiss = { viewingPhoto = null })
     }
 
     if (confirmDelete) {
@@ -273,17 +435,32 @@ fun EntryCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddActivityDialog(
     onDismiss: () -> Unit,
     onAdd: (label: String, emoji: String, category: ActivityCategory) -> Unit
 ) {
+    ActivityEditorDialog(
+        existing = null,
+        onDismiss = onDismiss,
+        onSave = { label, emoji, category -> onAdd(label, emoji, category) }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActivityEditorDialog(
+    existing: ActivityEntity?,
+    onDismiss: () -> Unit,
+    onSave: (label: String, emoji: String, category: ActivityCategory) -> Unit
+) {
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
-    var name by remember { mutableStateOf("") }
-    var selectedEmoji by remember { mutableStateOf("⭐") }
-    var selectedCategory by remember { mutableStateOf(ActivityCategory.HOBBIES) }
+    var name by remember(existing) { mutableStateOf(existing?.label ?: "") }
+    var selectedEmoji by remember(existing) { mutableStateOf(existing?.emoji ?: "⭐") }
+    var selectedCategory by remember(existing) {
+        mutableStateOf(existing?.categoryEnum ?: ActivityCategory.HOBBIES)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -292,7 +469,7 @@ fun AddActivityDialog(
         textContentColor = palette.textSecondary,
         title = {
             Text(
-                text = "New Custom Activity",
+                text = if (existing == null) "New Activity" else "Edit Activity",
                 style = MaterialTheme.typography.titleLarge
             )
         },
@@ -350,7 +527,7 @@ fun AddActivityDialog(
                         FilterChip(
                             selected = selected,
                             onClick = { selectedCategory = cat },
-                            label = { Text("${cat.emoji} ${cat.label}") },
+                            label = { Text("${cat.emoji} ${cat.label}", maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = palette.surfaceElevated,
                                 labelColor = palette.textPrimary,
@@ -382,7 +559,7 @@ fun AddActivityDialog(
                         val isChosen = emoji == selectedEmoji
                         Box(
                             modifier = Modifier
-                                .height(38.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     if (isChosen) accent.copy(alpha = 0.25f) else palette.surfaceElevated
@@ -404,7 +581,7 @@ fun AddActivityDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onAdd(name.trim(), selectedEmoji, selectedCategory)
+                    onSave(name.trim(), selectedEmoji, selectedCategory)
                     onDismiss()
                 },
                 enabled = name.isNotBlank(),
@@ -413,7 +590,218 @@ fun AddActivityDialog(
                     contentColor = palette.onAccent
                 )
             ) {
-                Text("Add Activity")
+                Text(if (existing == null) "Add Activity" else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = palette.textSecondary)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MoodEditorDialog(
+    existing: MoodEntity?,
+    onDismiss: () -> Unit,
+    onSave: (MoodEntity) -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
+    var label by remember(existing) { mutableStateOf(existing?.label ?: "") }
+    var tag by remember(existing) { mutableStateOf(existing?.cosmicTag ?: "") }
+    var level by remember(existing) { mutableIntStateOf(existing?.level ?: 4) }
+    var iconKey by remember(existing) { mutableStateOf(existing?.iconKey ?: "awesome") }
+    var colorHex by remember(existing) { mutableLongStateOf(existing?.colorHex ?: 0xFFFF8C42L) }
+    var secondaryHex by remember(existing) { mutableLongStateOf(existing?.secondaryColorHex ?: 0xFFFFD166L) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        title = {
+            Text(
+                text = if (existing == null) "New Custom Mood" else "Edit Mood",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .background(Color(colorHex).copy(alpha = 0.22f))
+                            .border(2.dp, Color(colorHex), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = MoodIconCatalog.iconForKey(iconKey),
+                            contentDescription = null,
+                            tint = Color(colorHex),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = { if (it.length <= 16) label = it },
+                        label = { Text("Mood name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = palette.borderSubtle,
+                            focusedContainerColor = palette.surfaceElevated,
+                            unfocusedContainerColor = palette.surfaceElevated,
+                            cursorColor = accent,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = tag,
+                    onValueChange = { if (it.length <= 24) tag = it },
+                    label = { Text("Cosmic tagline (optional)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedContainerColor = palette.surfaceElevated,
+                        unfocusedContainerColor = palette.surfaceElevated,
+                        cursorColor = accent,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("MOOD SCORE (1 = LOW, 5 = HIGH)", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    (1..5).forEach { score ->
+                        val selected = level == score
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Color(colorHex) else palette.surfaceElevated)
+                                .clickable { level = score }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = score.toString(),
+                                color = if (selected) Color(0xFF121218) else palette.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Text("COLOR", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MoodIconCatalog.colorSwatches.forEach { (primary, secondary) ->
+                        val selected = colorHex == primary
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(primary))
+                                .border(
+                                    width = if (selected) 2.5.dp else 1.dp,
+                                    color = if (selected) palette.textPrimary else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable {
+                                    colorHex = primary
+                                    secondaryHex = secondary
+                                }
+                        )
+                    }
+                }
+
+                Text("ICON", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MoodIconCatalog.entries.forEach { (key, vec) ->
+                        val selected = iconKey == key
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Color(colorHex).copy(alpha = 0.25f) else palette.surfaceElevated)
+                                .border(
+                                    width = if (selected) 1.5.dp else 0.dp,
+                                    color = if (selected) Color(colorHex) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { iconKey = key },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = vec,
+                                contentDescription = key,
+                                tint = if (selected) Color(colorHex) else palette.textSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val entity = (existing ?: MoodEntity(
+                        key = "",
+                        level = level,
+                        label = label.trim(),
+                        iconKey = iconKey,
+                        colorHex = colorHex,
+                        secondaryColorHex = secondaryHex,
+                        cosmicTag = tag.trim(),
+                        isDefault = false,
+                        isArchived = false,
+                        sortOrder = 0
+                    )).copy(
+                        level = level,
+                        label = label.trim(),
+                        iconKey = iconKey,
+                        colorHex = colorHex,
+                        secondaryColorHex = secondaryHex,
+                        cosmicTag = tag.trim()
+                    )
+                    onSave(entity)
+                    onDismiss()
+                },
+                enabled = label.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = palette.onAccent
+                )
+            ) {
+                Text(if (existing == null) "Add Mood" else "Save Mood")
             }
         },
         dismissButton = {

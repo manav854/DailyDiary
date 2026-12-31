@@ -40,37 +40,69 @@ class DiaryModelsTest {
     @Test
     fun activityCategoryFromName_isCaseInsensitiveTrimsAndFallsBackToHobbies() {
         assertEquals(ActivityCategory.HEALTH, ActivityCategory.fromName("  health  "))
+        assertEquals(ActivityCategory.SLEEP, ActivityCategory.fromName("Sleep"))
         assertEquals(ActivityCategory.SOCIAL, ActivityCategory.fromName("SOCIAL"))
         assertEquals(ActivityCategory.WORK, ActivityCategory.fromName("Work"))
         assertEquals(ActivityCategory.HOBBIES, ActivityCategory.fromName("hobbies"))
+        assertEquals(ActivityCategory.CHORES, ActivityCategory.fromName("  chores "))
         assertEquals(ActivityCategory.HOBBIES, ActivityCategory.fromName("UNKNOWN"))
         assertEquals(ActivityCategory.HOBBIES, ActivityCategory.fromName(""))
     }
 
     @Test
-    fun diaryEntryActivityKeys_trimsSkipsBlankAndDeduplicatesTokens() {
-        val blank = DiaryEntry(date = "2026-12-30", moodLevel = 4, activitiesCsv = "   ", prompt = "", note = "")
+    fun diaryEntryActivityKeysAndPhotoPaths_trimSkipBlankAndDeduplicate() {
+        val blank = DiaryEntry(date = "2026-12-30", moodLevel = 4, activitiesCsv = "   ", prompt = "", note = "", photoPathsCsv = "  , ")
         assertTrue(blank.activityKeys.isEmpty())
+        assertTrue(blank.photoPaths.isEmpty())
 
         val messy = DiaryEntry(
             date = "2026-12-30",
             moodLevel = 5,
             activitiesCsv = " SLEEP , ,EXERCISE,, SLEEP, CUSTOM_1 , EXERCISE ,",
             prompt = "",
-            note = ""
+            note = "",
+            photoPathsCsv = " a.jpg , , b.jpg , a.jpg "
         )
         assertEquals(listOf("SLEEP", "EXERCISE", "CUSTOM_1"), messy.activityKeys)
+        assertEquals(listOf("a.jpg", "b.jpg"), messy.photoPaths)
         assertEquals(Mood.RAD, messy.mood)
+    }
+
+    @Test
+    fun defaultMoodsAndIcons_areUniqueAndMapped() {
+        val keys = DefaultMoods.list.map { it.key }
+        assertEquals(5, keys.size)
+        assertEquals(keys.size, keys.toSet().size)
+        assertTrue(DefaultMoods.list.all { it.isDefault && it.level in 1..5 && it.label.isNotBlank() })
+        assertTrue(MoodIconCatalog.entries.size >= 15)
+        assertTrue(MoodIconCatalog.colorSwatches.size >= 10)
+        // Unknown key falls back safely to neutral icon
+        assertEquals(MoodIconCatalog.iconForKey("neutral"), MoodIconCatalog.iconForKey("non_existent_icon"))
+    }
+
+    @Test
+    fun writingTemplateFromName_resolvesCaseInsensitivelyAndFallsBackToKurzgesagt() {
+        assertEquals(WritingTemplate.GRATITUDE, WritingTemplate.fromName(" gratitude "))
+        assertEquals(WritingTemplate.MORNING, WritingTemplate.fromName("MORNING"))
+        assertEquals(WritingTemplate.NIGHT, WritingTemplate.fromName("Night"))
+        assertEquals(WritingTemplate.KURZGESAGT, WritingTemplate.fromName("unknown"))
+        assertEquals(WritingTemplate.KURZGESAGT, WritingTemplate.fromName(null))
+        assertTrue(WritingTemplate.GRATITUDE.starterText.isNotBlank())
+        assertTrue(WritingTemplate.MORNING.starterText.isNotBlank())
+        assertTrue(WritingTemplate.NIGHT.starterText.isNotBlank())
     }
 
     @Test
     fun defaultActivities_haveUniqueKeysAndValidCategories() {
         val keys = DefaultActivities.list.map { it.key }
         assertEquals(keys.size, keys.toSet().size)
+        assertEquals(24, keys.size)
         assertTrue(DefaultActivities.list.all { it.isDefault && it.label.isNotBlank() && it.emoji.isNotBlank() })
         assertTrue(DefaultActivities.list.all { key ->
             ActivityCategory.entries.any { it.name == key.category }
         })
+        assertTrue(DefaultActivities.list.any { it.category == ActivityCategory.SLEEP.name && it.key == "SLEEP" })
+        assertTrue(DefaultActivities.list.any { it.category == ActivityCategory.CHORES.name })
     }
 
     @Test

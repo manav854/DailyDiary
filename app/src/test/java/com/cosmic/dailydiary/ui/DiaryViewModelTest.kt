@@ -184,4 +184,167 @@ class DiaryViewModelTest {
         assertEquals(nextDay, vm.composer.value.date)
         assertEquals("Work in progress", vm.composer.value.note)
     }
+
+    @Test
+    fun init_seedsDefaultMoodsOnce() = runTest {
+        assertFalse(prefs.defaultMoodsSeeded)
+        DiaryViewModel(dao, prefs, context)
+        assertEquals(5, dao.getMoodCount())
+        assertTrue(prefs.defaultMoodsSeeded)
+    }
+
+    @Test
+    fun customMoodsCrud_preventsArchivingLastMoodAndResetsDeletedSelection() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context)
+        val initialMoods = dao.getAllMoodsOnce()
+        // Archive first 4, leaving 1 active
+        initialMoods.take(4).forEach { vm.setMoodArchived(it, true) }
+        assertEquals(1, dao.getAllMoodsOnce().count { !it.isArchived })
+
+        // Trying to archive the last active mood must be blocked
+        val lastActive = dao.getAllMoodsOnce().first { !it.isArchived }
+        vm.setMoodArchived(lastActive, true)
+        assertEquals(1, dao.getAllMoodsOnce().count { !it.isArchived })
+
+        // Save custom mood, select it, delete it -> clears selection
+        val custom = com.cosmic.dailydiary.data.MoodEntity(
+            key = "MOOD_ZEN",
+            level = 4,
+            label = "Zen",
+            iconKey = "spa",
+            colorHex = 0xFF2EC4B6L,
+            secondaryColorHex = 0xFF80E5DCL,
+            isDefault = false,
+            sortOrder = 0
+        )
+        vm.saveMood(custom)
+        val savedCustom = dao.getAllMoodsOnce().first { it.key == "MOOD_ZEN" }
+        vm.selectMoodEntity(savedCustom)
+        assertEquals("MOOD_ZEN", vm.composer.value.selectedMoodKey)
+
+        vm.deleteMood(savedCustom)
+        assertEquals("", vm.composer.value.selectedMoodKey)
+        assertNull(vm.composer.value.selectedMood)
+        assertTrue(dao.getAllMoodsOnce().none { it.key == "MOOD_ZEN" })
+    }
+
+    @Test
+    fun updateAndArchiveActivity_persistsChangesAndClearsArchivedSelection() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context)
+        val sleep = dao.getAllActivitiesOnce().first { it.key == "SLEEP" }
+        vm.toggleActivity(sleep.key)
+        assertTrue(sleep.key in vm.composer.value.selectedActivityKeys)
+
+        vm.updateActivity(sleep.copy(label = "  Restful Sleep  ", emoji = "🛌"))
+        assertEquals("Restful Sleep", dao.getAllActivitiesOnce().first { it.key == "SLEEP" }.label)
+
+        vm.setActivityArchived(sleep, true)
+        assertTrue(dao.getAllActivitiesOnce().first { it.key == "SLEEP" }.isArchived)
+        assertFalse(sleep.key in vm.composer.value.selectedActivityKeys)
+    }
+
+    @Test
+    fun applyTemplate_appendsOrReplacesExistingNoteProperly() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context)
+        vm.updateNote("Morning coffee")
+        vm.applyTemplate(com.cosmic.dailydiary.data.WritingTemplate.GRATITUDE, replaceExisting = false)
+        assertTrue(vm.composer.value.note.startsWith("Morning coffee\n\n1."))
+        assertEquals(com.cosmic.dailydiary.data.WritingTemplate.GRATITUDE, vm.composer.value.selectedTemplate)
+
+        vm.applyTemplate(com.cosmic.dailydiary.data.WritingTemplate.NIGHT, replaceExisting = true)
+        assertEquals(com.cosmic.dailydiary.data.WritingTemplate.NIGHT.starterText, vm.composer.value.note)
+    }
+
+    @Test
+    fun computeGoalProgress_handlesDailyAndWeeklyTargetsAndStreaks() {
+        val today = LocalDate.of(2026, 12, 30) // Wednesday
+        val dailyGoal = com.cosmic.dailydiary.data.GoalEntity(
+            id = "G_DAILY",
+            title = "Hydrate 2x",
+            activityKey = "WATER",
+            period = com.cosmic.dailydiary.data.GoalPeriod.DAILY.name,
+            targetCount = 2
+        )
+        val weeklyGoal = com.cosmic.dailydiary.data.GoalEntity(
+            id = "G_WEEKLY",
+            title = "Run 3 days/week",
+            activityKey = "EXERCISE",
+            period = com.cosmic.dailydiary.data.GoalPeriod.WEEKLY.name,
+            targetCount = 3
+        )
+        val entries = listOf(
+            DiaryEntry(date = "2026-12-30", moodLevel = 4, activitiesCsv = "WATER,EXERCISE", prompt = "", note = "", createdAt = 1),
+            DiaryEntry(date = "2026-12-30", moodLevel = 5, activitiesCsv = "WATER", prompt = "", note = "", createdAt = 2),
+            DiaryEntry(date = "2026-12-29", moodLevel = 4, activitiesCsv = "WATER,WATER,EXERCISE", prompt = "", note = "", createdAt = 3),
+            DiaryEntry(date = "2026-12-28", moodLevel = 4, activitiesCsv = "EXERCISE", prompt = "", note = "", createdAt = 4), // Mon same week
+            DiaryEntry(date = "2026-12-23", moodLevel = 4, activitiesCsv = "EXERCISE", prompt = "", note = "", createdAt = 5), // Last week
+            DiaryEntry(date = "2026-12-22", moodLevel = 4, activitiesCsv = "EXERCISE", prompt = "", note = "", createdAt = 6),
+            DiaryEntry(date = "2026-12-21", moodLevel = 4, activitiesCsv = "EXERCISE", prompt = "", note = "", createdAt = 7)
+        )
+
+        val results = DiaryViewModel.computeGoalProgress(listOf(dailyGoal, weeklyGoal), entries, DefaultActivities.list, today)
+        val daily = results.first { it.goal.id == "G_DAILY" }
+        assertEquals(2, daily.completedCount)
+        assertTrue(daily.isCompletedThisPeriod)
+        assertTrue(daily.isLoggedToday)
+        assertEquals(1, daily.currentStreak) // Dec 29 only had 1 entry containing WATER
+
+        val weekly = results.first { it.goal.id == "G_WEEKLY" }
+        assertEquals(3, weekly.completedCount)
+        assertTrue(weekly.isCompletedThisPeriod)
+        assertEquals(2, weekly.currentStreak) // Current week + previous week both >= 3 distinct days
+    }
+
+    @Test
+    fun filterEntries_matchesKeywordMoodActivityAndDateFilters() {
+        val activities = mapOf(
+            "MUSIC" to DefaultActivities.list.first { it.key == "MUSIC" }
+        )
+        val moods = mapOf(
+            "FLOW" to com.cosmic.dailydiary.data.MoodEntity("FLOW", 5, "In Flow", "awesome", 0xFFFF8C42L, 0xFFFFD166L)
+        )
+        val e1 = DiaryEntry(id = 1, date = "2026-12-30", moodLevel = 5, activitiesCsv = "MUSIC", prompt = "Space?", note = "Jazz night", customMoodKey = "FLOW")
+        val e2 = DiaryEntry(id = 2, date = "2026-12-29", moodLevel = 2, activitiesCsv = "WORK", prompt = "Tired?", note = "Bug hunt")
+
+        assertEquals(listOf(e1), DiaryViewModel.filterEntries(listOf(e1, e2), "jazz", null, null, null, activities, moods))
+        assertEquals(listOf(e1), DiaryViewModel.filterEntries(listOf(e1, e2), "in flow", null, null, null, activities, moods))
+        assertEquals(listOf(e1), DiaryViewModel.filterEntries(listOf(e1, e2), "music", 5, "MUSIC", LocalDate.of(2026, 12, 30), activities, moods))
+        assertEquals(listOf(e2), DiaryViewModel.filterEntries(listOf(e1, e2), "bug", 2, null, null, activities, moods))
+        assertTrue(DiaryViewModel.filterEntries(listOf(e1, e2), "jazz", 2, null, null, activities, moods).isEmpty())
+    }
+
+    @Test
+    fun quickLogGoal_togglesActivityAndCreatesCheckInWhenMissing() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context)
+        val goal = com.cosmic.dailydiary.data.GoalEntity(
+            id = "G1",
+            title = "Meditate daily",
+            activityKey = "MEDITATE",
+            period = com.cosmic.dailydiary.data.GoalPeriod.DAILY.name,
+            targetCount = 1
+        )
+        vm.quickLogGoal(goal)
+        val created = dao.getEntriesByDate(LocalDate.now().toString()).single()
+        assertTrue("MEDITATE" in created.activityKeys)
+
+        // Second quick-log toggles it off
+        vm.quickLogGoal(goal)
+        val updated = dao.getEntriesByDate(LocalDate.now().toString()).single()
+        assertFalse("MEDITATE" in updated.activityKeys)
+    }
+
+    @Test
+    fun migrateLegacyReminder_importsEnabledLegacyReminderIntoRoomOnce() = runTest {
+        prefs.reminderEnabled = true
+        prefs.reminderHour = 8
+        prefs.reminderMinute = 45
+        DiaryViewModel(dao, prefs, context)
+
+        val reminders = dao.getAllRemindersOnce()
+        assertEquals(1, reminders.size)
+        assertEquals(8, reminders.single().hour)
+        assertEquals(45, reminders.single().minute)
+        assertTrue(reminders.single().isEnabled)
+        assertTrue(prefs.legacyReminderMigrated)
+    }
 }

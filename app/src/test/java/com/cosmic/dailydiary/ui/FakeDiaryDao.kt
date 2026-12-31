@@ -3,20 +3,40 @@ package com.cosmic.dailydiary.ui
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.DiaryDao
 import com.cosmic.dailydiary.data.DiaryEntry
+import com.cosmic.dailydiary.data.GoalEntity
+import com.cosmic.dailydiary.data.MoodEntity
+import com.cosmic.dailydiary.data.ReminderEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 
 class FakeDiaryDao : DiaryDao {
     private var nextId = 1L
+    private var nextReminderId = 1L
     private val entriesFlow = MutableStateFlow<List<DiaryEntry>>(emptyList())
     private val activitiesFlow = MutableStateFlow<List<ActivityEntity>>(emptyList())
+    private val moodsFlow = MutableStateFlow<List<MoodEntity>>(emptyList())
+    private val goalsFlow = MutableStateFlow<List<GoalEntity>>(emptyList())
+    private val remindersFlow = MutableStateFlow<List<ReminderEntity>>(emptyList())
 
     private fun sortedEntries(list: List<DiaryEntry>): List<DiaryEntry> =
         list.sortedWith(compareByDescending<DiaryEntry> { it.date }.thenByDescending { it.createdAt })
 
     private fun sortedActivities(list: List<ActivityEntity>): List<ActivityEntity> =
         list.sortedWith(compareBy<ActivityEntity> { it.sortOrder }.thenBy { it.label })
+
+    private fun sortedMoods(list: List<MoodEntity>): List<MoodEntity> =
+        list.sortedWith(
+            compareBy<MoodEntity> { it.sortOrder }
+                .thenByDescending { it.level }
+                .thenBy { it.label }
+        )
+
+    private fun sortedGoals(list: List<GoalEntity>): List<GoalEntity> =
+        list.sortedWith(compareBy<GoalEntity> { it.isArchived }.thenBy { it.createdAt })
+
+    private fun sortedReminders(list: List<ReminderEntity>): List<ReminderEntity> =
+        list.sortedWith(compareBy<ReminderEntity> { it.hour }.thenBy { it.minute }.thenBy { it.id })
 
     override fun observeAllEntries(): Flow<List<DiaryEntry>> =
         entriesFlow.map(::sortedEntries)
@@ -82,5 +102,106 @@ class FakeDiaryDao : DiaryDao {
 
     override suspend fun deleteActivityByKey(key: String) {
         activitiesFlow.value = activitiesFlow.value.filterNot { it.key == key }
+    }
+
+    // Custom Moods
+    override fun observeAllMoods(): Flow<List<MoodEntity>> =
+        moodsFlow.map(::sortedMoods)
+
+    override suspend fun getAllMoodsOnce(): List<MoodEntity> =
+        sortedMoods(moodsFlow.value)
+
+    override suspend fun getMoodCount(): Int =
+        moodsFlow.value.size
+
+    override suspend fun upsertMood(mood: MoodEntity) {
+        val current = moodsFlow.value.toMutableList()
+        current.removeAll { it.key == mood.key }
+        current.add(mood)
+        moodsFlow.value = current
+    }
+
+    override suspend fun insertMoodsIgnore(moods: List<MoodEntity>) {
+        val current = moodsFlow.value.toMutableList()
+        val existingKeys = current.map { it.key }.toMutableSet()
+        moods.forEach { mood ->
+            if (existingKeys.add(mood.key)) {
+                current.add(mood)
+            }
+        }
+        moodsFlow.value = current
+    }
+
+    override suspend fun deleteMoodByKey(key: String) {
+        moodsFlow.value = moodsFlow.value.filterNot { it.key == key }
+    }
+
+    // Goals & Habits
+    override fun observeAllGoals(): Flow<List<GoalEntity>> =
+        goalsFlow.map(::sortedGoals)
+
+    override suspend fun getAllGoalsOnce(): List<GoalEntity> =
+        sortedGoals(goalsFlow.value)
+
+    override suspend fun upsertGoal(goal: GoalEntity) {
+        val current = goalsFlow.value.toMutableList()
+        current.removeAll { it.id == goal.id }
+        current.add(goal)
+        goalsFlow.value = current
+    }
+
+    override suspend fun insertGoalsIgnore(goals: List<GoalEntity>) {
+        val current = goalsFlow.value.toMutableList()
+        val existingIds = current.map { it.id }.toMutableSet()
+        goals.forEach { goal ->
+            if (existingIds.add(goal.id)) {
+                current.add(goal)
+            }
+        }
+        goalsFlow.value = current
+    }
+
+    override suspend fun deleteGoalById(id: String) {
+        goalsFlow.value = goalsFlow.value.filterNot { it.id == id }
+    }
+
+    // Multiple Reminders
+    override fun observeAllReminders(): Flow<List<ReminderEntity>> =
+        remindersFlow.map(::sortedReminders)
+
+    override suspend fun getAllRemindersOnce(): List<ReminderEntity> =
+        sortedReminders(remindersFlow.value)
+
+    override suspend fun upsertReminder(reminder: ReminderEntity): Long {
+        val current = remindersFlow.value.toMutableList()
+        val assigned = if (reminder.id == 0L) {
+            val id = nextReminderId++
+            reminder.copy(id = id)
+        } else {
+            current.removeAll { it.id == reminder.id }
+            if (reminder.id >= nextReminderId) nextReminderId = reminder.id + 1
+            reminder
+        }
+        current.add(assigned)
+        remindersFlow.value = current
+        return assigned.id
+    }
+
+    override suspend fun insertRemindersIgnore(reminders: List<ReminderEntity>) {
+        val current = remindersFlow.value.toMutableList()
+        val existingIds = current.map { it.id }.toMutableSet()
+        reminders.forEach { reminder ->
+            if (reminder.id == 0L || existingIds.add(reminder.id)) {
+                val id = if (reminder.id == 0L) nextReminderId++ else reminder.id
+                if (id >= nextReminderId) nextReminderId = id + 1
+                existingIds.add(id)
+                current.add(reminder.copy(id = id))
+            }
+        }
+        remindersFlow.value = current
+    }
+
+    override suspend fun deleteReminderById(id: Long) {
+        remindersFlow.value = remindersFlow.value.filterNot { it.id == id }
     }
 }

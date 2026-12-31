@@ -24,11 +24,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
+import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.readableColor
@@ -56,6 +59,9 @@ import kotlin.math.roundToInt
 fun PinLockScreen(
     title: String = "Enter your 4-digit PIN",
     subtitle: String = "Your cosmic thoughts are locked",
+    hasPin: Boolean = true,
+    biometricEnabled: Boolean = false,
+    onTriggerBiometric: (() -> Unit)? = null,
     onVerify: (String) -> Boolean,
     onUnlocked: () -> Unit,
     onCancel: (() -> Unit)? = null
@@ -63,35 +69,39 @@ fun PinLockScreen(
     val view = LocalView.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
-    val errorColor = Mood.AWFUL.readableColor(palette.isDark)
     val scope = rememberCoroutineScope()
+    val errorColor = Mood.AWFUL.readableColor(palette.isDark)
     var pin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var unlockedTriggered by remember { mutableStateOf(false) }
     val shakeX = remember { Animatable(0f) }
 
+    // Auto-trigger biometric prompt once when opening the lock screen
+    LaunchedEffect(biometricEnabled) {
+        if (biometricEnabled && onTriggerBiometric != null) {
+            onTriggerBiometric()
+        }
+    }
+
     fun handleDigit(digit: String) {
         if (unlockedTriggered || pin.length >= 4) return
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         errorText = null
-        val nextPin = pin + digit
-        pin = nextPin
-        if (nextPin.length == 4) {
-            if (onVerify(nextPin)) {
+        pin += digit
+        if (pin.length == 4) {
+            if (onVerify(pin)) {
                 unlockedTriggered = true
                 pin = ""
                 onUnlocked()
             } else {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 errorText = "Wrong PIN. Try again."
                 pin = ""
                 scope.launch {
                     shakeX.snapTo(22f)
                     shakeX.animateTo(
                         targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = 0.2f,
-                            stiffness = Spring.StiffnessHigh
-                        )
+                        animationSpec = spring(dampingRatio = 0.2f, stiffness = Spring.StiffnessHigh)
                     )
                 }
             }
@@ -102,16 +112,16 @@ fun PinLockScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Box(
@@ -127,140 +137,167 @@ fun PinLockScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Lock,
+                        imageVector = if (!hasPin && biometricEnabled) Icons.Rounded.Fingerprint else Icons.Rounded.Lock,
                         contentDescription = null,
                         tint = accent,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(30.dp)
                     )
                 }
                 Text(
-                    text = title,
+                    text = if (!hasPin && biometricEnabled) "Unlock DailyDiary" else title,
                     style = MaterialTheme.typography.headlineMedium,
                     color = palette.textPrimary,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = subtitle,
+                    text = if (!hasPin && biometricEnabled) "Use your fingerprint or face to unlock" else subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textSecondary,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(12.dp))
 
-                // PIN dots
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.offset { IntOffset(shakeX.value.roundToInt(), 0) }
-                ) {
-                    repeat(4) { index ->
-                        val filled = index < pin.length
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(if (filled) accent else palette.glassChipFill)
-                                .border(
-                                    width = 1.5.dp,
-                                    color = when {
-                                        errorText != null -> errorColor
-                                        filled -> accent
-                                        else -> palette.glassBorderTop
-                                    },
-                                    shape = CircleShape
-                                )
-                        )
+                if (hasPin) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        modifier = Modifier.offset { IntOffset(shakeX.value.roundToInt(), 0) }
+                    ) {
+                        repeat(4) { index ->
+                            val filled = index < pin.length
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(if (filled) accent else palette.glassChipFill)
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = when {
+                                            errorText != null -> errorColor
+                                            filled -> accent
+                                            else -> palette.glassBorderTop
+                                        },
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
+                    }
+                    Text(
+                        text = errorText ?: " ",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = errorColor
+                    )
+                } else {
+                    Spacer(modifier = Modifier.height(32.dp))
+                    GlassPillSurface(
+                        accentTint = accent,
+                        onClick = { onTriggerBiometric?.invoke() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+                            Text("Unlock with Biometrics", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        }
                     }
                 }
-
-                Text(
-                    text = errorText ?: " ",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = errorColor,
-                    textAlign = TextAlign.Center
-                )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Frosted Glass Numeric Keypad
-            Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                val rows = listOf(
-                    listOf("1", "2", "3"),
-                    listOf("4", "5", "6"),
-                    listOf("7", "8", "9"),
-                    listOf("", "0", "DEL")
-                )
-                val keyBorder = Brush.linearGradient(
-                    listOf(palette.glassBorderTop, palette.glassBorderBottom)
-                )
-                rows.forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        row.forEach { key ->
-                            when (key) {
-                                "" -> {
-                                    if (onCancel != null) {
+            if (hasPin) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val rows = listOf(
+                        listOf("1", "2", "3"),
+                        listOf("4", "5", "6"),
+                        listOf("7", "8", "9"),
+                        listOf("LEFT", "0", "DEL")
+                    )
+                    val keyBorder = Brush.linearGradient(
+                        listOf(palette.glassBorderTop, palette.glassBorderBottom)
+                    )
+                    rows.forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            row.forEach { key ->
+                                when (key) {
+                                    "LEFT" -> {
+                                        if (biometricEnabled && onTriggerBiometric != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(68.dp)
+                                                    .clip(CircleShape)
+                                                    .background(accent.copy(alpha = 0.16f))
+                                                    .border(1.dp, accent.copy(alpha = 0.5f), CircleShape)
+                                                    .clickable { onTriggerBiometric() },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Fingerprint,
+                                                    contentDescription = "Unlock with biometrics",
+                                                    tint = accent,
+                                                    modifier = Modifier.size(28.dp)
+                                                )
+                                            }
+                                        } else if (onCancel != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(68.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable { onCancel() },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("Cancel", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                                            }
+                                        } else {
+                                            Spacer(modifier = Modifier.size(68.dp))
+                                        }
+                                    }
+                                    "DEL" -> {
                                         Box(
                                             modifier = Modifier
                                                 .size(68.dp)
                                                 .clip(CircleShape)
-                                                .clickable { onCancel() },
+                                                .background(palette.glassFillTop)
+                                                .border(1.dp, keyBorder, CircleShape)
+                                                .clickable {
+                                                    if (!unlockedTriggered && pin.isNotEmpty()) {
+                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        pin = pin.dropLast(1)
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                                                contentDescription = "Delete digit",
+                                                tint = palette.textSecondary
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(68.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(palette.glassFillTop, palette.glassFillBottom)
+                                                    )
+                                                )
+                                                .border(1.dp, keyBorder, CircleShape)
+                                                .clickable { handleDigit(key) },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = "Cancel",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = palette.textMuted
+                                                text = key,
+                                                fontSize = 23.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = palette.textPrimary
                                             )
                                         }
-                                    } else {
-                                        Spacer(modifier = Modifier.size(68.dp))
-                                    }
-                                }
-                                "DEL" -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(68.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.glassFillTop)
-                                            .border(1.dp, keyBorder, CircleShape)
-                                            .clickable {
-                                                if (!unlockedTriggered && pin.isNotEmpty()) {
-                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                    pin = pin.dropLast(1)
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                                            contentDescription = "Delete digit",
-                                            tint = palette.textSecondary
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(68.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(palette.glassFillTop, palette.glassFillBottom)
-                                                )
-                                            )
-                                            .border(1.dp, keyBorder, CircleShape)
-                                            .clickable { handleDigit(key) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = key,
-                                            fontSize = 24.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = palette.textPrimary
-                                        )
                                     }
                                 }
                             }

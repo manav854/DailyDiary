@@ -2,7 +2,6 @@ package com.cosmic.dailydiary
 
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
@@ -30,21 +30,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.cosmic.dailydiary.data.PreferencesManager
+import com.cosmic.dailydiary.security.BiometricHelper
 import com.cosmic.dailydiary.ui.DiaryViewModel
 import com.cosmic.dailydiary.ui.components.FloatingNavItem
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.components.GlassFloatingNavBar
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
 import com.cosmic.dailydiary.ui.screens.CalendarScreen
+import com.cosmic.dailydiary.ui.screens.GoalsScreen
 import com.cosmic.dailydiary.ui.screens.PinLockScreen
 import com.cosmic.dailydiary.ui.screens.SettingsScreen
 import com.cosmic.dailydiary.ui.screens.StatsScreen
@@ -58,12 +62,13 @@ private enum class DiaryTab(
     val icon: ImageVector
 ) {
     TODAY("today", "Today", Icons.Rounded.EditNote),
-    CALENDAR("calendar", "Calendar", Icons.Rounded.CalendarMonth),
+    CALENDAR("calendar", "Entries", Icons.Rounded.CalendarMonth),
+    GOALS("goals", "Goals", Icons.Rounded.Flag),
     STATS("stats", "Stats", Icons.Rounded.Insights),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -75,14 +80,22 @@ class MainActivity : ComponentActivity() {
                 factory = DiaryViewModel.factory(dao, prefs, app.applicationContext)
             )
             val composer by vm.composer.collectAsState()
+            val moods by vm.moods.collectAsState()
             val themeStyle by vm.themeStyle.collectAsState()
             val themeMode by vm.themeMode.collectAsState()
+            val biometricEnabled by vm.biometricEnabled.collectAsState()
+
+            val selectedMoodEntity = remember(composer.selectedMoodKey, moods) {
+                moods.firstOrNull { it.key == composer.selectedMoodKey }
+            }
+            val moodAccent = selectedMoodEntity?.let { Color(it.colorHex) } ?: composer.selectedMood?.color
+            val moodSecondary = selectedMoodEntity?.let { Color(it.secondaryColorHex) } ?: composer.selectedMood?.secondaryColor
 
             CosmicDiaryTheme(
                 themeStyle = themeStyle,
                 themeMode = themeMode,
-                moodAccentColor = composer.selectedMood?.color,
-                moodSecondaryColor = composer.selectedMood?.secondaryColor
+                moodAccentColor = moodAccent,
+                moodSecondaryColor = moodSecondary
             ) {
                 val isDark = LocalIsDarkTheme.current
                 LaunchedEffect(isDark) {
@@ -94,11 +107,25 @@ class MainActivity : ComponentActivity() {
                     enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                 }
 
+                val hasPin = prefs.pinEnabled && prefs.hasPin()
+                val useBiometric = biometricEnabled && BiometricHelper.canAuthenticate(this@MainActivity)
                 var isUnlocked by rememberSaveable {
-                    mutableStateOf(!(prefs.pinEnabled && prefs.hasPin()))
+                    mutableStateOf(!(hasPin || useBiometric))
                 }
                 if (!isUnlocked) {
                     PinLockScreen(
+                        hasPin = hasPin,
+                        biometricEnabled = useBiometric,
+                        onTriggerBiometric = if (useBiometric) {
+                            {
+                                BiometricHelper.showPrompt(
+                                    activity = this@MainActivity,
+                                    negativeButtonText = if (hasPin) "Use PIN" else "Cancel",
+                                    onSuccess = { isUnlocked = true },
+                                    onError = { /* User stays on lock screen to retry or enter PIN */ }
+                                )
+                            }
+                        } else null,
                         onVerify = { input -> prefs.verifyPin(input) },
                         onUnlocked = { isUnlocked = true }
                     )
@@ -121,25 +148,31 @@ private fun CosmicDiaryRoot(
 
     val composer by viewModel.composer.collectAsState()
     val entries by viewModel.entries.collectAsState()
+    val moods by viewModel.moods.collectAsState()
     val activities by viewModel.activities.collectAsState()
+    val goalProgressList by viewModel.goalProgressList.collectAsState()
+    val reminders by viewModel.reminders.collectAsState()
     val displayedMonth by viewModel.displayedMonth.collectAsState()
     val selectedDate by viewModel.selectedCalendarDate.collectAsState()
     val stats by viewModel.stats.collectAsState()
     val themeStyle by viewModel.themeStyle.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
+    val biometricEnabled by viewModel.biometricEnabled.collectAsState()
     val backupStatus by viewModel.backupStatus.collectAsState()
 
     val today = rememberCurrentDate()
     LaunchedEffect(today) {
         viewModel.refreshCurrentDate(today)
     }
-    val todayKey = remember(today) { today.toString() }
+
+    val todayKey = today.toString()
     val todayEntries = remember(entries, todayKey) {
         entries.filter { it.date == todayKey }
     }
 
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val bottomContentPadding = if (isImeVisible) 24.dp else 116.dp
 
     val navItems = remember {
         DiaryTab.entries.map { FloatingNavItem(it.route, it.label, it.icon) }
@@ -165,24 +198,28 @@ private fun CosmicDiaryRoot(
                 composable(DiaryTab.TODAY.route) {
                     TodayScreen(
                         state = composer,
+                        moods = moods,
                         activities = activities,
                         todayEntries = todayEntries,
                         currentStreak = stats.currentStreak,
                         themeStyle = themeStyle,
                         backupStatus = backupStatus,
-                        bottomContentPadding = if (isImeVisible) 24.dp else 116.dp,
                         onCycleTheme = viewModel::cycleThemeStyle,
                         onOpenStats = { navigateToTab(DiaryTab.STATS) },
                         onOpenBackupSettings = { navigateToTab(DiaryTab.SETTINGS) },
-                        onSelectMood = viewModel::selectMood,
+                        onSelectMoodEntity = viewModel::selectMoodEntity,
                         onToggleActivity = viewModel::toggleActivity,
                         onAddActivity = viewModel::addCustomActivity,
+                        onApplyTemplate = viewModel::applyTemplate,
                         onNoteChange = viewModel::updateNote,
+                        onAddPhoto = viewModel::addPhoto,
+                        onRemovePhoto = viewModel::removePhoto,
                         onShufflePrompt = viewModel::shufflePrompt,
                         onSave = viewModel::saveEntry,
                         onEditEntry = { entry -> viewModel.startEditing(entry) },
                         onDeleteEntry = viewModel::deleteEntry,
-                        onCancelEdit = viewModel::cancelEditing
+                        onCancelEdit = viewModel::cancelEditing,
+                        bottomContentPadding = bottomContentPadding
                     )
                 }
                 composable(DiaryTab.CALENDAR.route) {
@@ -191,6 +228,7 @@ private fun CosmicDiaryRoot(
                         selectedDate = selectedDate,
                         entries = entries,
                         activities = activities,
+                        moods = moods,
                         onPreviousMonth = viewModel::previousMonth,
                         onNextMonth = viewModel::nextMonth,
                         onSelectDate = viewModel::selectCalendarDate,
@@ -198,34 +236,62 @@ private fun CosmicDiaryRoot(
                             viewModel.startEditing(entry)
                             navigateToTab(DiaryTab.TODAY)
                         },
-                        onDeleteEntry = viewModel::deleteEntry
+                        onDeleteEntry = viewModel::deleteEntry,
+                        bottomContentPadding = bottomContentPadding
+                    )
+                }
+                composable(DiaryTab.GOALS.route) {
+                    GoalsScreen(
+                        goalProgressList = goalProgressList,
+                        activities = activities,
+                        onAddGoal = viewModel::addGoal,
+                        onUpdateGoal = viewModel::updateGoal,
+                        onSetArchived = viewModel::setGoalArchived,
+                        onDeleteGoal = viewModel::deleteGoal,
+                        onQuickLog = viewModel::quickLogGoal,
+                        bottomContentPadding = bottomContentPadding
                     )
                 }
                 composable(DiaryTab.STATS.route) {
-                    StatsScreen(stats = stats)
+                    StatsScreen(stats = stats, bottomContentPadding = bottomContentPadding)
                 }
                 composable(DiaryTab.SETTINGS.route) {
                     SettingsScreen(
                         preferences = preferences,
+                        moods = moods,
                         activities = activities,
+                        reminders = reminders,
                         themeStyle = themeStyle,
                         themeMode = themeMode,
+                        biometricEnabled = biometricEnabled,
                         backupStatus = backupStatus,
                         onThemeStyleChange = viewModel::setThemeStyle,
                         onThemeModeChange = viewModel::setThemeMode,
+                        onBiometricChange = viewModel::setBiometricEnabled,
                         onAutoBackupChange = viewModel::setAutoBackupEnabled,
                         onRunBackupNow = viewModel::runManualAutoBackup,
                         onRestoreLocalBackup = { viewModel.restoreFromLocalAutoBackup() },
                         onExternalBackupSaved = viewModel::recordExternalBackupSaved,
+                        onSaveMood = viewModel::saveMood,
+                        onSetMoodArchived = viewModel::setMoodArchived,
+                        onDeleteMood = viewModel::deleteMood,
                         onAddActivity = viewModel::addCustomActivity,
+                        onUpdateActivity = viewModel::updateActivity,
+                        onSetActivityArchived = viewModel::setActivityArchived,
                         onDeleteActivity = viewModel::deleteActivity,
+                        onAddReminder = viewModel::addReminder,
+                        onUpdateReminder = viewModel::updateReminder,
+                        onToggleReminder = viewModel::toggleReminder,
+                        onDeleteReminder = viewModel::deleteReminder,
                         onExportJson = { viewModel.exportBackupJson() },
-                        onImportJson = { json -> viewModel.importBackupJson(json) }
+                        onImportJson = { json -> viewModel.importBackupJson(json) },
+                        onExportCsv = { viewModel.exportCsv() },
+                        onWritePdf = { stream -> viewModel.writePdfReport(stream) },
+                        bottomContentPadding = bottomContentPadding
                     )
                 }
             }
 
-            // Floating Frosted Glass Pill Dock — hidden while keyboard is open to avoid overlapping input
             AnimatedVisibility(
                 visible = !isImeVisible,
                 enter = fadeIn() + slideInVertically { it / 2 },

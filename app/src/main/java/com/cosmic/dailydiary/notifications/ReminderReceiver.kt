@@ -15,13 +15,21 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.cosmic.dailydiary.MainActivity
 import com.cosmic.dailydiary.R
+import com.cosmic.dailydiary.data.DiaryDatabase
 import com.cosmic.dailydiary.data.PreferencesManager
+import com.cosmic.dailydiary.data.ReminderEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 object ReminderScheduler {
     const val CHANNEL_ID = "cosmic_diary_daily_reminder"
-    private const val REQUEST_CODE = 1001
-    const val NOTIFICATION_ID = 2001
+    private const val LEGACY_REQUEST_CODE = 1001
+    private const val BASE_REQUEST_CODE = 3000
+    const val BASE_NOTIFICATION_ID = 4000
+    const val EXTRA_REMINDER_ID = "extra_reminder_id"
+    const val EXTRA_REMINDER_LABEL = "extra_reminder_label"
 
     fun ensureChannel(context: Context) {
         val appContext = context.applicationContext
@@ -32,22 +40,26 @@ object ReminderScheduler {
             "Daily Diary Reminders",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Gentle daily nudge to log your mood and cosmic reflection"
+            description = "Gentle daily nudges to log your mood and cosmic reflections"
         }
         manager.createNotificationChannel(channel)
     }
 
-    fun scheduleDaily(context: Context, hour: Int, minute: Int) {
+    fun scheduleReminder(context: Context, reminder: ReminderEntity) {
         val appContext = context.applicationContext
-        val safeHour = hour.coerceIn(0, 23)
-        val safeMinute = minute.coerceIn(0, 59)
+        val safeHour = reminder.hour.coerceIn(0, 23)
+        val safeMinute = reminder.minute.coerceIn(0, 59)
         ensureChannel(appContext)
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
             ?: return
-        val intent = Intent(appContext, ReminderReceiver::class.java)
+        val requestCode = BASE_REQUEST_CODE + (reminder.id.toInt() and 0xFFFF)
+        val intent = Intent(appContext, ReminderReceiver::class.java).apply {
+            putExtra(EXTRA_REMINDER_ID, reminder.id)
+            putExtra(EXTRA_REMINDER_LABEL, reminder.label)
+        }
         val pendingIntent = PendingIntent.getBroadcast(
             appContext,
-            REQUEST_CODE,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -70,19 +82,53 @@ object ReminderScheduler {
         )
     }
 
-    fun cancel(context: Context) {
+    fun cancelReminder(context: Context, reminderId: Long) {
+        val appContext = context.applicationContext
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            ?: return
+        val requestCode = BASE_REQUEST_CODE + (reminderId.toInt() and 0xFFFF)
+        val intent = Intent(appContext, ReminderReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        alarmManager.cancel(pendingIntent)
+        pendingIntent.cancel()
+    }
+
+    fun cancelLegacy(context: Context) {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
             ?: return
         val intent = Intent(appContext, ReminderReceiver::class.java)
         val pendingIntent = PendingIntent.getBroadcast(
             appContext,
-            REQUEST_CODE,
+            LEGACY_REQUEST_CODE,
             intent,
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         ) ?: return
         alarmManager.cancel(pendingIntent)
         pendingIntent.cancel()
+    }
+
+    fun scheduleDaily(context: Context, hour: Int, minute: Int) {
+        scheduleReminder(
+            context,
+            ReminderEntity(
+                id = 0L,
+                label = "Daily Check-in",
+                hour = hour,
+                minute = minute,
+                isEnabled = true
+            )
+        )
+    }
+
+    fun cancel(context: Context) {
+        cancelLegacy(context)
+        cancelReminder(context, 0L)
     }
 }
 
@@ -105,19 +151,25 @@ class ReminderReceiver : BroadcastReceiver() {
             return
         }
 
+        val reminderId = intent?.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, 0L) ?: 0L
+        val label = intent?.getStringExtra(ReminderScheduler.EXTRA_REMINDER_LABEL)
+            ?.takeIf { it.isNotBlank() }
+            ?: "How was your orbit today?"
+        val notificationId = ReminderScheduler.BASE_NOTIFICATION_ID + (reminderId.toInt() and 0xFFFF)
+
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val contentPendingIntent = PendingIntent.getActivity(
             appContext,
-            0,
+            reminderId.toInt() and 0xFFFF,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(appContext, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_planet)
-            .setContentTitle("How was your orbit today? ✨")
+            .setContentTitle("$label ✨")
             .setContentText("Take 60 seconds to capture your mood and a tiny reflection.")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
@@ -125,10 +177,7 @@ class ReminderReceiver : BroadcastReceiver() {
             .build()
 
         runCatching {
-            notificationManager.notify(
-                ReminderScheduler.NOTIFICATION_ID,
-                notification
-            )
+            notificationManager.notify(notificationId, notification)
         }
     }
 }
@@ -143,10 +192,25 @@ class BootReceiver : BroadcastReceiver() {
         if (!shouldReschedule) return
 
         val appContext = context.applicationContext
-        runCatching {
-            val prefs = PreferencesManager(appContext)
-            if (prefs.reminderEnabled) {
-                ReminderScheduler.scheduleDaily(appContext, prefs.reminderHour, prefs.reminderMinute)
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                runCatching {
+                    val dao = DiaryDatabase.getInstance(appContext).diaryDao()
+                    val reminders = dao.getAllRemindersOnce()
+                    if (reminders.isNotEmpty()) {
+                        reminders.filter { it.isEnabled }.forEach { reminder ->
+                            ReminderScheduler.scheduleReminder(appContext, reminder)
+                        }
+                    } else {
+                        val prefs = PreferencesManager(appContext)
+                        if (prefs.reminderEnabled) {
+                            ReminderScheduler.scheduleDaily(appContext, prefs.reminderHour, prefs.reminderMinute)
+                        }
+                    }
+                }
+            } finally {
+                pendingResult.finish()
             }
         }
     }

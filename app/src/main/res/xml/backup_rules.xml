@@ -3,4 +3,5 @@
     <include domain="database" path="." />
     <include domain="sharedpref" path="cosmic_diary_prefs.xml" />
     <include domain="file" path="backups/" />
+    <include domain="file" path="photos/" />
 </full-backup-content>

@@ -6,15 +6,24 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
+import com.cosmic.dailydiary.data.AppThemeStyle
 import com.cosmic.dailydiary.data.BackupManager
 import com.cosmic.dailydiary.data.CosmicPrompts
 import com.cosmic.dailydiary.data.DefaultActivities
+import com.cosmic.dailydiary.data.DefaultMoods
 import com.cosmic.dailydiary.data.DiaryDao
 import com.cosmic.dailydiary.data.DiaryEntry
-import com.cosmic.dailydiary.data.AppThemeStyle
+import com.cosmic.dailydiary.data.ExportManager
+import com.cosmic.dailydiary.data.GoalEntity
+import com.cosmic.dailydiary.data.GoalPeriod
 import com.cosmic.dailydiary.data.Mood
+import com.cosmic.dailydiary.data.MoodEntity
+import com.cosmic.dailydiary.data.PhotoStorageManager
 import com.cosmic.dailydiary.data.PreferencesManager
+import com.cosmic.dailydiary.data.ReminderEntity
 import com.cosmic.dailydiary.data.ThemeMode
+import com.cosmic.dailydiary.data.WritingTemplate
+import com.cosmic.dailydiary.notifications.ReminderScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,12 +38,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.OutputStream
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,9 +56,12 @@ data class ComposerState(
     val date: LocalDate = LocalDate.now(),
     val createdAt: Long = System.currentTimeMillis(),
     val selectedMood: Mood? = null,
+    val selectedMoodKey: String = "",
     val selectedActivityKeys: Set<String> = emptySet(),
+    val selectedTemplate: WritingTemplate = WritingTemplate.KURZGESAGT,
     val prompt: String = CosmicPrompts.promptForDate(LocalDate.now()),
     val note: String = "",
+    val attachedPhotos: List<String> = emptyList(),
     val savedBannerMessage: String? = null
 )
 
@@ -68,6 +83,36 @@ data class ActivityInsight(
     val count: Int
 )
 
+data class ActivityCorrelation(
+    val activity: ActivityEntity,
+    val totalEntries: Int,
+    val positiveCount: Int,
+    val neutralCount: Int,
+    val negativeCount: Int,
+    val averageMood: Float,
+    /** Difference between this activity's average mood and overall average mood */
+    val deltaFromAverage: Float
+)
+
+data class MilestoneBadge(
+    val id: String,
+    val title: String,
+    val description: String,
+    val emoji: String,
+    val current: Int,
+    val target: Int,
+    val unlocked: Boolean
+)
+
+data class GoalProgress(
+    val goal: GoalEntity,
+    val activity: ActivityEntity?,
+    val completedCount: Int,
+    val isCompletedThisPeriod: Boolean,
+    val isLoggedToday: Boolean,
+    val currentStreak: Int
+)
+
 data class StatsUiState(
     val totalEntries: Int = 0,
     val totalDaysLogged: Int = 0,
@@ -78,8 +123,14 @@ data class StatsUiState(
     val dayAverages: Map<LocalDate, Float> = emptyMap(),
     val trend7Days: List<TrendPoint> = emptyList(),
     val trend30Days: List<TrendPoint> = emptyList(),
+    val trendMonth: List<TrendPoint> = emptyList(),
     val topActivities: List<ActivityInsight> = emptyList(),
-    val topActivitiesByMood: Map<Mood, List<ActivityInsight>> = emptyMap()
+    val activityFrequencies: List<ActivityInsight> = emptyList(),
+    val topActivitiesByMood: Map<Mood, List<ActivityInsight>> = emptyMap(),
+    val positiveCorrelations: List<ActivityCorrelation> = emptyList(),
+    val negativeCorrelations: List<ActivityCorrelation> = emptyList(),
+    val milestones: List<MilestoneBadge> = emptyList(),
+    val photoEntryCount: Int = 0
 )
 
 class DiaryViewModel(
@@ -115,6 +166,9 @@ class DiaryViewModel(
     private val _themeMode = MutableStateFlow(preferences.themeMode)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
+    private val _biometricEnabled = MutableStateFlow(preferences.biometricEnabled)
+    val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
+
     private val _backupStatus = MutableStateFlow(
         BackupStatus(
             autoBackupEnabled = preferences.autoBackupEnabled,
@@ -131,16 +185,42 @@ class DiaryViewModel(
     val activities: StateFlow<List<ActivityEntity>> = dao.observeAllActivities()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val stats: StateFlow<StatsUiState> = combine(entries, activities, _currentDate) { entryList, activityList, today ->
-        computeStats(entryList, activityList, today)
+    val moods: StateFlow<List<MoodEntity>> = dao.observeAllMoods()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val goals: StateFlow<List<GoalEntity>> = dao.observeAllGoals()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val reminders: StateFlow<List<ReminderEntity>> = dao.observeAllReminders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val goalProgressList: StateFlow<List<GoalProgress>> = combine(
+        goals,
+        entries,
+        activities,
+        _currentDate
+    ) { goalList, entryList, activityList, today ->
+        computeGoalProgress(goalList, entryList, activityList, today)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val stats: StateFlow<StatsUiState> = combine(
+        entries,
+        activities,
+        goalProgressList,
+        _currentDate
+    ) { entryList, activityList, goalProgress, today ->
+        val completedGoalsCount = goalProgress.count { it.isCompletedThisPeriod || it.currentStreak > 0 }
+        computeStats(entryList, activityList, today, completedGoalsCount)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatsUiState())
 
     init {
         viewModelScope.launch {
-            ensureDefaultActivitiesSeeded()
-            // Bootstrap a local backup file on upgrade if entries exist and no snapshot is present yet
+            ensureDefaultDataSeeded()
+            migrateLegacyReminderIfNeeded()
             if (preferences.autoBackupEnabled && !BackupManager.hasLocalAutoBackup(appContext)) {
                 val existingEntries = dao.getAllEntriesOnce()
                 if (existingEntries.isNotEmpty()) {
@@ -150,37 +230,71 @@ class DiaryViewModel(
         }
     }
 
-    fun refreshCurrentDate(today: LocalDate = LocalDate.now()) {
-        if (_currentDate.value == today) return
-        _currentDate.value = today
-        _composer.update { state ->
-            if (state.editingEntryId == null &&
-                state.date != today &&
-                state.note.isBlank() &&
-                state.selectedActivityKeys.isEmpty()
-            ) {
-                state.copy(
-                    date = today,
-                    createdAt = System.currentTimeMillis(),
-                    prompt = CosmicPrompts.promptForDate(today)
-                )
+    private suspend fun ensureDefaultDataSeeded() {
+        seedMutex.withLock {
+            if (!preferences.defaultActivitiesSeeded) {
+                dao.insertActivitiesIgnore(DefaultActivities.list)
+                preferences.defaultActivitiesSeeded = true
             } else {
-                state
+                // Ensure newly added v1.2 default groups (Sleep/Chores) exist for upgrading v1.1 users
+                dao.insertActivitiesIgnore(DefaultActivities.list)
+            }
+            if (!preferences.defaultMoodsSeeded || dao.getMoodCount() == 0) {
+                dao.insertMoodsIgnore(DefaultMoods.list)
+                preferences.defaultMoodsSeeded = true
             }
         }
     }
 
-    private suspend fun ensureDefaultActivitiesSeeded() {
-        seedMutex.withLock {
-            if (!preferences.defaultActivitiesSeeded) {
-                val result = runCatching {
-                    dao.insertActivitiesIgnore(DefaultActivities.list)
-                }
-                result.onSuccess {
-                    preferences.defaultActivitiesSeeded = true
-                }.onFailure { err ->
-                    if (err is CancellationException) throw err
-                }
+    private suspend fun migrateLegacyReminderIfNeeded() {
+        if (preferences.legacyReminderMigrated) return
+        val existing = dao.getAllRemindersOnce()
+        if (existing.isEmpty() && preferences.reminderEnabled) {
+            val id = dao.upsertReminder(
+                ReminderEntity(
+                    label = "Daily Check-in",
+                    hour = preferences.reminderHour,
+                    minute = preferences.reminderMinute,
+                    isEnabled = true
+                )
+            )
+            ReminderScheduler.cancelLegacy(appContext)
+            ReminderScheduler.scheduleReminder(
+                appContext,
+                ReminderEntity(
+                    id = id,
+                    label = "Daily Check-in",
+                    hour = preferences.reminderHour,
+                    minute = preferences.reminderMinute,
+                    isEnabled = true
+                )
+            )
+        }
+        preferences.legacyReminderMigrated = true
+    }
+
+    fun refreshCurrentDate(today: LocalDate = LocalDate.now()) {
+        val previousToday = _currentDate.value
+        if (today == previousToday) return
+        _currentDate.value = today
+        _composer.update { state ->
+            val isUntouchedIdleDraft = state.editingEntryId == null &&
+                state.date == previousToday &&
+                state.note.isEmpty() &&
+                state.selectedActivityKeys.isEmpty() &&
+                state.attachedPhotos.isEmpty()
+            if (isUntouchedIdleDraft) {
+                state.copy(
+                    date = today,
+                    createdAt = System.currentTimeMillis(),
+                    prompt = if (state.selectedTemplate == WritingTemplate.KURZGESAGT) {
+                        CosmicPrompts.promptForDate(today)
+                    } else {
+                        state.prompt
+                    }
+                )
+            } else {
+                state
             }
         }
     }
@@ -191,8 +305,7 @@ class DiaryViewModel(
     }
 
     fun cycleThemeStyle() {
-        val next = _themeStyle.value.next()
-        setThemeStyle(next)
+        setThemeStyle(_themeStyle.value.next())
     }
 
     fun setThemeMode(mode: ThemeMode) {
@@ -200,9 +313,14 @@ class DiaryViewModel(
         _themeMode.value = mode
     }
 
+    fun setBiometricEnabled(enabled: Boolean) {
+        preferences.biometricEnabled = enabled
+        _biometricEnabled.value = enabled
+    }
+
     fun setAutoBackupEnabled(enabled: Boolean) {
         preferences.autoBackupEnabled = enabled
-        _backupStatus.update { it.copy(autoBackupEnabled = enabled, lastBackupError = if (enabled) it.lastBackupError else null) }
+        _backupStatus.update { it.copy(autoBackupEnabled = enabled, lastBackupError = null) }
         if (enabled) {
             viewModelScope.launch { performAutoBackupInternal() }
         }
@@ -219,8 +337,19 @@ class DiaryViewModel(
             runCatching {
                 val allEntries = dao.getAllEntriesOnce()
                 val allActivities = dao.getAllActivitiesOnce()
+                val allMoods = dao.getAllMoodsOnce()
+                val allGoals = dao.getAllGoalsOnce()
+                val allReminders = dao.getAllRemindersOnce()
                 val now = System.currentTimeMillis()
-                BackupManager.saveLocalAutoBackup(appContext, allEntries, allActivities, now)
+                BackupManager.saveLocalAutoBackup(
+                    context = appContext,
+                    entries = allEntries,
+                    activities = allActivities,
+                    timestamp = now,
+                    moods = allMoods,
+                    goals = allGoals,
+                    reminders = allReminders
+                )
                 preferences.lastBackupTimestamp = now
                 preferences.lastBackupEntryCount = allEntries.size
                 _backupStatus.value = BackupStatus(
@@ -249,8 +378,26 @@ class DiaryViewModel(
         }
     }
 
+    // ---- Composer ----
+
     fun selectMood(mood: Mood) {
-        _composer.update { it.copy(selectedMood = mood, savedBannerMessage = null) }
+        _composer.update {
+            it.copy(
+                selectedMood = mood,
+                selectedMoodKey = mood.name,
+                savedBannerMessage = null
+            )
+        }
+    }
+
+    fun selectMoodEntity(moodEntity: MoodEntity) {
+        _composer.update {
+            it.copy(
+                selectedMood = Mood.fromLevel(moodEntity.level),
+                selectedMoodKey = moodEntity.key,
+                savedBannerMessage = null
+            )
+        }
     }
 
     fun toggleActivity(key: String) {
@@ -263,6 +410,27 @@ class DiaryViewModel(
         }
     }
 
+    fun applyTemplate(template: WritingTemplate, replaceExisting: Boolean = false) {
+        _composer.update { state ->
+            val newPrompt = when (template) {
+                WritingTemplate.KURZGESAGT -> CosmicPrompts.promptForDate(state.date)
+                else -> template.promptText
+            }
+            val newNote = when {
+                template == WritingTemplate.KURZGESAGT && !replaceExisting -> state.note
+                template == WritingTemplate.KURZGESAGT && replaceExisting -> ""
+                state.note.isBlank() || replaceExisting -> template.starterText
+                else -> "${state.note.trimEnd()}\n\n${template.starterText}"
+            }
+            state.copy(
+                selectedTemplate = template,
+                prompt = newPrompt,
+                note = newNote,
+                savedBannerMessage = null
+            )
+        }
+    }
+
     fun updateNote(text: String) {
         _composer.update { it.copy(note = text, savedBannerMessage = null) }
     }
@@ -270,53 +438,77 @@ class DiaryViewModel(
     fun shufflePrompt() {
         _composer.update { state ->
             state.copy(
+                selectedTemplate = WritingTemplate.KURZGESAGT,
                 prompt = CosmicPrompts.randomPrompt(excluding = state.prompt),
                 savedBannerMessage = null
             )
         }
     }
 
-    fun saveEntry() {
-        val state = _composer.value
-        val mood = state.selectedMood ?: return
-        if (!savingInProgress.compareAndSet(false, true)) return
+    fun addPhoto(fileName: String) {
+        _composer.update { state ->
+            if (state.attachedPhotos.size >= 4 || fileName in state.attachedPhotos) {
+                state
+            } else {
+                state.copy(attachedPhotos = state.attachedPhotos + fileName, savedBannerMessage = null)
+            }
+        }
+    }
 
+    fun removePhoto(fileName: String) {
+        _composer.update { state ->
+            state.copy(
+                attachedPhotos = state.attachedPhotos - fileName,
+                savedBannerMessage = null
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            cleanupOrphanPhotoIfUnused(fileName)
+        }
+    }
+
+    fun saveEntry() {
+        if (!savingInProgress.compareAndSet(false, true)) return
+        val state = _composer.value
+        val mood = state.selectedMood
+        if (mood == null) {
+            savingInProgress.set(false)
+            return
+        }
         viewModelScope.launch {
             try {
-                val editingId = state.editingEntryId
-                val isEditing = editingId != null
-                if (editingId != null && dao.getEntryById(editingId) == null) {
-                    val today = LocalDate.now()
-                    _currentDate.value = today
-                    _composer.value = ComposerState(
-                        date = today,
-                        createdAt = System.currentTimeMillis(),
-                        prompt = CosmicPrompts.promptForDate(today),
-                        savedBannerMessage = "Entry no longer exists"
-                    )
-                    return@launch
+                val isEditing = state.editingEntryId != null
+                if (isEditing) {
+                    val existing = dao.getEntryById(state.editingEntryId!!)
+                    if (existing == null) {
+                        _composer.update {
+                            it.copy(
+                                editingEntryId = null,
+                                savedBannerMessage = "Entry no longer exists"
+                            )
+                        }
+                        return@launch
+                    }
                 }
-
                 val now = System.currentTimeMillis()
                 val entry = DiaryEntry(
-                    id = editingId ?: 0L,
+                    id = state.editingEntryId ?: 0L,
                     date = state.date.toString(),
                     moodLevel = mood.level,
-                    activitiesCsv = state.selectedActivityKeys
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                        .joinToString(","),
+                    activitiesCsv = state.selectedActivityKeys.joinToString(","),
                     prompt = state.prompt,
                     note = state.note.trim(),
-                    createdAt = if (isEditing) state.createdAt else now
+                    createdAt = if (isEditing) state.createdAt else now,
+                    photoPathsCsv = state.attachedPhotos.joinToString(","),
+                    customMoodKey = state.selectedMoodKey.ifBlank { mood.name },
+                    templateId = state.selectedTemplate.name
                 )
-                val saveResult = runCatching { dao.upsertEntry(entry) }
-                val saveError = saveResult.exceptionOrNull()
-                if (saveError != null) {
-                    if (saveError is CancellationException) throw saveError
+                runCatching {
+                    dao.upsertEntry(entry)
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
                     _composer.update {
-                        it.copy(savedBannerMessage = "Save failed: ${saveError.localizedMessage ?: "database error"}")
+                        it.copy(savedBannerMessage = "Save failed: ${error.localizedMessage ?: "database error"}")
                     }
                     return@launch
                 }
@@ -326,9 +518,9 @@ class DiaryViewModel(
                 } else {
                     null
                 }
-                val banner = when {
-                    isEditing && backupResult?.isSuccess == true -> "Entry updated & backed up!"
+                val savedMessage = when {
                     isEditing && backupResult?.isFailure == true -> "Entry updated (auto-backup failed)"
+                    isEditing && backupResult?.isSuccess == true -> "Entry updated & backed up!"
                     isEditing -> "Entry updated!"
                     backupResult?.isFailure == true -> "Saved at ${formatTimestamp(now)} (auto-backup failed)"
                     else -> "Saved at ${formatTimestamp(now)} ✨"
@@ -336,24 +528,28 @@ class DiaryViewModel(
 
                 val today = LocalDate.now()
                 _currentDate.value = today
-                val current = _composer.value
-                val composerUnchanged = current.editingEntryId == state.editingEntryId &&
-                    current.createdAt == state.createdAt &&
-                    current.date == state.date &&
-                    current.selectedMood == state.selectedMood &&
-                    current.selectedActivityKeys == state.selectedActivityKeys &&
-                    current.prompt == state.prompt &&
-                    current.note == state.note
-                if (composerUnchanged) {
-                    _composer.value = ComposerState(
-                        date = today,
-                        createdAt = System.currentTimeMillis(),
-                        selectedMood = mood,
-                        selectedActivityKeys = emptySet(),
-                        prompt = CosmicPrompts.promptForDate(today),
-                        note = "",
-                        savedBannerMessage = banner
-                    )
+                _composer.update { current ->
+                    val stillSameDraft = current.editingEntryId == state.editingEntryId &&
+                        current.createdAt == state.createdAt &&
+                        current.note == state.note &&
+                        current.selectedActivityKeys == state.selectedActivityKeys &&
+                        current.attachedPhotos == state.attachedPhotos
+                    if (stillSameDraft) {
+                        ComposerState(
+                            date = today,
+                            createdAt = System.currentTimeMillis(),
+                            selectedMood = mood,
+                            selectedMoodKey = state.selectedMoodKey.ifBlank { mood.name },
+                            selectedActivityKeys = emptySet(),
+                            selectedTemplate = WritingTemplate.KURZGESAGT,
+                            prompt = CosmicPrompts.promptForDate(today),
+                            note = "",
+                            attachedPhotos = emptyList(),
+                            savedBannerMessage = savedMessage
+                        )
+                    } else {
+                        current.copy(savedBannerMessage = savedMessage)
+                    }
                 }
             } finally {
                 savingInProgress.set(false)
@@ -362,15 +558,18 @@ class DiaryViewModel(
     }
 
     fun startEditing(entry: DiaryEntry) {
-        val parsedDate = runCatching { LocalDate.parse(entry.date) }.getOrDefault(LocalDate.now())
+        val parsedDate = runCatching { LocalDate.parse(entry.date.trim()) }.getOrDefault(LocalDate.now())
         _composer.value = ComposerState(
             editingEntryId = entry.id,
             date = parsedDate,
             createdAt = entry.createdAt,
             selectedMood = entry.mood,
+            selectedMoodKey = entry.customMoodKey.ifBlank { entry.mood.name },
             selectedActivityKeys = entry.activityKeys.toSet(),
+            selectedTemplate = WritingTemplate.fromName(entry.templateId),
             prompt = entry.prompt.ifBlank { CosmicPrompts.promptForDate(parsedDate) },
             note = entry.note,
+            attachedPhotos = entry.photoPaths,
             savedBannerMessage = null
         )
     }
@@ -391,15 +590,81 @@ class DiaryViewModel(
             if (_composer.value.editingEntryId == entry.id) {
                 cancelEditing()
             }
+            if (entry.photoPaths.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    entry.photoPaths.forEach { cleanupOrphanPhotoIfUnused(it) }
+                }
+            }
             triggerSilentAutoBackup()
         }
     }
+
+    private suspend fun cleanupOrphanPhotoIfUnused(fileName: String) {
+        val stillReferencedInDb = dao.getAllEntriesOnce().any { fileName in it.photoPaths }
+        val inComposer = fileName in _composer.value.attachedPhotos
+        if (!stillReferencedInDb && !inComposer) {
+            runCatching {
+                PhotoStorageManager.deletePhotoFiles(appContext, listOf(fileName))
+            }
+        }
+    }
+
+    // ---- Custom Moods CRUD ----
+
+    fun saveMood(moodEntity: MoodEntity) {
+        val cleanLabel = moodEntity.label.trim()
+        if (cleanLabel.isEmpty()) return
+        val key = moodEntity.key.trim().ifEmpty {
+            "MOOD_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        }
+        viewModelScope.launch {
+            val nextSort = if (moodEntity.sortOrder > 0) {
+                moodEntity.sortOrder
+            } else {
+                (dao.getAllMoodsOnce().maxOfOrNull { it.sortOrder } ?: 10) + 1
+            }
+            dao.upsertMood(
+                moodEntity.copy(
+                    key = key,
+                    level = moodEntity.level.coerceIn(1, 5),
+                    label = cleanLabel,
+                    cosmicTag = moodEntity.cosmicTag.trim(),
+                    sortOrder = nextSort
+                )
+            )
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun setMoodArchived(moodEntity: MoodEntity, archived: Boolean) {
+        viewModelScope.launch {
+            if (archived) {
+                val activeCount = dao.getAllMoodsOnce().count { !it.isArchived }
+                if (activeCount <= 1) return@launch // Keep at least 1 active mood
+            }
+            dao.upsertMood(moodEntity.copy(isArchived = archived))
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun deleteMood(moodEntity: MoodEntity) {
+        if (moodEntity.isDefault) return
+        viewModelScope.launch {
+            dao.deleteMoodByKey(moodEntity.key)
+            if (_composer.value.selectedMoodKey == moodEntity.key) {
+                _composer.update { it.copy(selectedMood = null, selectedMoodKey = "") }
+            }
+            triggerSilentAutoBackup()
+        }
+    }
+
+    // ---- Activities CRUD & Archive ----
 
     fun addCustomActivity(label: String, emoji: String, category: ActivityCategory) {
         val cleanLabel = label.trim()
         if (cleanLabel.isEmpty()) return
         val cleanEmoji = emoji.trim().ifEmpty { "⭐" }
-        val key = "CUSTOM_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+        val key = "CUSTOM_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
         viewModelScope.launch {
             val nextSort = (dao.getAllActivitiesOnce().maxOfOrNull { it.sortOrder } ?: 100) + 1
             dao.upsertActivity(
@@ -409,9 +674,36 @@ class DiaryViewModel(
                     emoji = cleanEmoji,
                     category = category.name,
                     isDefault = false,
-                    sortOrder = nextSort
+                    sortOrder = nextSort,
+                    isArchived = false
                 )
             )
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun updateActivity(activity: ActivityEntity) {
+        val cleanLabel = activity.label.trim()
+        if (cleanLabel.isEmpty()) return
+        viewModelScope.launch {
+            dao.upsertActivity(
+                activity.copy(
+                    label = cleanLabel,
+                    emoji = activity.emoji.trim().ifEmpty { "⭐" }
+                )
+            )
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun setActivityArchived(activity: ActivityEntity, archived: Boolean) {
+        viewModelScope.launch {
+            dao.upsertActivity(activity.copy(isArchived = archived))
+            if (archived) {
+                _composer.update { state ->
+                    state.copy(selectedActivityKeys = state.selectedActivityKeys - activity.key)
+                }
+            }
             triggerSilentAutoBackup()
         }
     }
@@ -426,6 +718,143 @@ class DiaryViewModel(
         }
     }
 
+    // ---- Goals & Habits ----
+
+    fun addGoal(title: String, activityKey: String, period: GoalPeriod, targetCount: Int) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty() || activityKey.isBlank()) return
+        val id = "GOAL_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        viewModelScope.launch {
+            dao.upsertGoal(
+                GoalEntity(
+                    id = id,
+                    title = cleanTitle,
+                    activityKey = activityKey,
+                    period = period.name,
+                    targetCount = targetCount.coerceIn(1, if (period == GoalPeriod.DAILY) 10 else 14)
+                )
+            )
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun updateGoal(goal: GoalEntity) {
+        val cleanTitle = goal.title.trim()
+        if (cleanTitle.isEmpty()) return
+        viewModelScope.launch {
+            dao.upsertGoal(
+                goal.copy(
+                    title = cleanTitle,
+                    targetCount = goal.targetCount.coerceIn(1, if (goal.periodEnum == GoalPeriod.DAILY) 10 else 14)
+                )
+            )
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun setGoalArchived(goal: GoalEntity, archived: Boolean) {
+        viewModelScope.launch {
+            dao.upsertGoal(goal.copy(isArchived = archived))
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun deleteGoal(goal: GoalEntity) {
+        viewModelScope.launch {
+            dao.deleteGoalById(goal.id)
+            triggerSilentAutoBackup()
+        }
+    }
+
+    /**
+     * Quick-logs a goal's linked activity for today: attaches it to today's newest entry,
+     * or creates a lightweight Good check-in entry if none exists yet today.
+     */
+    fun quickLogGoal(goal: GoalEntity) {
+        viewModelScope.launch {
+            val today = LocalDate.now()
+            val todayStr = today.toString()
+            val existingToday = dao.getEntriesByDate(todayStr).firstOrNull()
+            if (existingToday != null) {
+                if (goal.activityKey in existingToday.activityKeys) {
+                    // Toggle off if already logged on today's latest entry
+                    val updatedKeys = existingToday.activityKeys - goal.activityKey
+                    dao.upsertEntry(existingToday.copy(activitiesCsv = updatedKeys.joinToString(",")))
+                } else {
+                    val updatedKeys = existingToday.activityKeys + goal.activityKey
+                    dao.upsertEntry(existingToday.copy(activitiesCsv = updatedKeys.joinToString(",")))
+                }
+            } else {
+                dao.upsertEntry(
+                    DiaryEntry(
+                        date = todayStr,
+                        moodLevel = Mood.GOOD.level,
+                        activitiesCsv = goal.activityKey,
+                        prompt = "Goal Check-in",
+                        note = "Completed goal: ${goal.title}",
+                        createdAt = System.currentTimeMillis(),
+                        customMoodKey = Mood.GOOD.name
+                    )
+                )
+            }
+            triggerSilentAutoBackup()
+        }
+    }
+
+    // ---- Multiple Reminders ----
+
+    fun addReminder(label: String, hour: Int, minute: Int) {
+        val cleanLabel = label.trim().ifEmpty { "Daily Check-in" }
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
+        viewModelScope.launch {
+            val id = dao.upsertReminder(
+                ReminderEntity(
+                    label = cleanLabel,
+                    hour = safeHour,
+                    minute = safeMinute,
+                    isEnabled = true
+                )
+            )
+            ReminderScheduler.scheduleReminder(
+                appContext,
+                ReminderEntity(id = id, label = cleanLabel, hour = safeHour, minute = safeMinute, isEnabled = true)
+            )
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun updateReminder(reminder: ReminderEntity) {
+        val updated = reminder.copy(
+            label = reminder.label.trim().ifEmpty { "Daily Check-in" },
+            hour = reminder.hour.coerceIn(0, 23),
+            minute = reminder.minute.coerceIn(0, 59)
+        )
+        viewModelScope.launch {
+            dao.upsertReminder(updated)
+            if (updated.isEnabled) {
+                ReminderScheduler.scheduleReminder(appContext, updated)
+            } else {
+                ReminderScheduler.cancelReminder(appContext, updated.id)
+            }
+            triggerSilentAutoBackup()
+        }
+    }
+
+    fun toggleReminder(reminder: ReminderEntity, enabled: Boolean) {
+        updateReminder(reminder.copy(isEnabled = enabled))
+    }
+
+    fun deleteReminder(reminder: ReminderEntity) {
+        viewModelScope.launch {
+            ReminderScheduler.cancelReminder(appContext, reminder.id)
+            dao.deleteReminderById(reminder.id)
+            triggerSilentAutoBackup()
+        }
+    }
+
+    // ---- Calendar navigation ----
+
     fun previousMonth() {
         _displayedMonth.update { it.minusMonths(1) }
     }
@@ -438,11 +867,49 @@ class DiaryViewModel(
         _selectedCalendarDate.update { current -> if (current == date) null else date }
     }
 
+    // ---- Backup & Export ----
+
     suspend fun exportBackupJson(): String {
         val allEntries = dao.getAllEntriesOnce()
         val allActivities = dao.getAllActivitiesOnce()
+        val allMoods = dao.getAllMoodsOnce()
+        val allGoals = dao.getAllGoalsOnce()
+        val allReminders = dao.getAllRemindersOnce()
         return withContext(Dispatchers.Default) {
-            BackupManager.exportToJson(allEntries, allActivities)
+            BackupManager.exportToJson(
+                entries = allEntries,
+                activities = allActivities,
+                moods = allMoods,
+                goals = allGoals,
+                reminders = allReminders
+            )
+        }
+    }
+
+    suspend fun exportCsv(): String {
+        val allEntries = dao.getAllEntriesOnce()
+        val allActivities = dao.getAllActivitiesOnce()
+        val allMoods = dao.getAllMoodsOnce()
+        return withContext(Dispatchers.Default) {
+            ExportManager.exportToCsv(allEntries, allActivities, allMoods)
+        }
+    }
+
+    suspend fun writePdfReport(outputStream: OutputStream) {
+        val allEntries = dao.getAllEntriesOnce()
+        val allActivities = dao.getAllActivitiesOnce()
+        val allMoods = dao.getAllMoodsOnce()
+        val computed = computeStats(allEntries, allActivities, _currentDate.value)
+        withContext(Dispatchers.IO) {
+            ExportManager.writePdfReport(
+                outputStream = outputStream,
+                entries = allEntries,
+                activities = allActivities,
+                moods = allMoods,
+                currentStreak = computed.currentStreak,
+                longestStreak = computed.longestStreak,
+                averageMood = computed.averageMood
+            )
         }
     }
 
@@ -455,7 +922,8 @@ class DiaryViewModel(
             _backupStatus.update {
                 it.copy(
                     lastBackupTimestamp = now,
-                    lastBackupEntryCount = count
+                    lastBackupEntryCount = count,
+                    lastBackupError = null
                 )
             }
         }
@@ -472,9 +940,28 @@ class DiaryViewModel(
         val payload = withContext(Dispatchers.Default) {
             BackupManager.importFromJson(json)
         }
-        ensureDefaultActivitiesSeeded()
+        ensureDefaultDataSeeded()
+        if (payload.moods.isNotEmpty()) {
+            dao.insertMoodsIgnore(payload.moods)
+        }
         if (payload.activities.isNotEmpty()) {
             dao.insertActivitiesIgnore(payload.activities)
+        }
+        if (payload.goals.isNotEmpty()) {
+            dao.insertGoalsIgnore(payload.goals)
+        }
+        if (payload.reminders.isNotEmpty()) {
+            val existingRems = dao.getAllRemindersOnce()
+                .map { "${it.label}|${it.hour}|${it.minute}" }
+                .toHashSet()
+            payload.reminders
+                .filter { existingRems.add("${it.label}|${it.hour}|${it.minute}") }
+                .forEach { rem ->
+                    val id = dao.upsertReminder(rem)
+                    if (rem.isEnabled) {
+                        ReminderScheduler.scheduleReminder(appContext, rem.copy(id = id))
+                    }
+                }
         }
         val existingEntries = dao.getAllEntriesOnce()
         val newEntries = filterNewEntries(existingEntries, payload.entries)
@@ -514,19 +1001,140 @@ class DiaryViewModel(
             return incoming.filter { entry -> existingKeys.add(entryDedupKey(entry)) }
         }
 
+        internal fun filterEntries(
+            entries: List<DiaryEntry>,
+            query: String,
+            moodFilterLevel: Int?,
+            activityFilterKey: String?,
+            selectedDate: LocalDate?,
+            activityMap: Map<String, ActivityEntity>,
+            moodMap: Map<String, MoodEntity>
+        ): List<DiaryEntry> {
+            val needle = query.trim().lowercase(Locale.ROOT)
+            val dateStr = selectedDate?.toString()
+            return entries.filter { entry ->
+                if (dateStr != null && entry.date != dateStr) return@filter false
+                if (moodFilterLevel != null && entry.mood.level != moodFilterLevel) return@filter false
+                if (activityFilterKey != null && activityFilterKey !in entry.activityKeys) return@filter false
+                if (needle.isNotEmpty()) {
+                    val moodLabel = (moodMap[entry.customMoodKey]?.label ?: entry.mood.label)
+                        .lowercase(Locale.ROOT)
+                    val activityText = entry.activityKeys.joinToString(" ") { key ->
+                        activityMap[key]?.label ?: key
+                    }.lowercase(Locale.ROOT)
+                    val matches = entry.note.lowercase(Locale.ROOT).contains(needle) ||
+                        entry.prompt.lowercase(Locale.ROOT).contains(needle) ||
+                        moodLabel.contains(needle) ||
+                        activityText.contains(needle)
+                    if (!matches) return@filter false
+                }
+                true
+            }
+        }
+
+        internal fun computeGoalProgress(
+            goals: List<GoalEntity>,
+            entries: List<DiaryEntry>,
+            activities: List<ActivityEntity>,
+            today: LocalDate = LocalDate.now()
+        ): List<GoalProgress> {
+            if (goals.isEmpty()) return emptyList()
+            val activityMap = activities.associateBy { it.key }
+            val parsedEntries = entries.mapNotNull { entry ->
+                val d = runCatching { LocalDate.parse(entry.date.trim()) }.getOrNull() ?: return@mapNotNull null
+                d to entry
+            }
+            val currentWeekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            val currentWeekEnd = currentWeekStart.plusDays(6)
+
+            return goals.map { goal ->
+                val matchingEntries = parsedEntries.filter { (_, entry) ->
+                    goal.activityKey in entry.activityKeys
+                }
+                val matchingDates = matchingEntries.map { it.first }.distinct().toHashSet()
+                val loggedToday = today in matchingDates
+
+                val completedThisPeriod = when (goal.periodEnum) {
+                    GoalPeriod.DAILY -> matchingEntries.count { it.first == today }
+                    GoalPeriod.WEEKLY -> matchingDates.count { d ->
+                        !d.isBefore(currentWeekStart) && !d.isAfter(currentWeekEnd)
+                    }
+                }
+                val target = goal.targetCount.coerceAtLeast(1)
+                val isCompleted = completedThisPeriod >= target
+
+                val streak = when (goal.periodEnum) {
+                    GoalPeriod.DAILY -> {
+                        val dailyCounts = matchingEntries.groupingBy { it.first }.eachCount()
+                        var s = 0
+                        val start = when {
+                            (dailyCounts[today] ?: 0) >= target -> today
+                            (dailyCounts[today.minusDays(1)] ?: 0) >= target -> today.minusDays(1)
+                            else -> null
+                        }
+                        if (start != null) {
+                            var cursor: LocalDate = start
+                            while ((dailyCounts[cursor] ?: 0) >= target) {
+                                s++
+                                cursor = cursor.minusDays(1)
+                            }
+                        }
+                        s
+                    }
+                    GoalPeriod.WEEKLY -> {
+                        val weekCounts = matchingDates
+                            .groupBy { it.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }
+                            .mapValues { it.value.size }
+                        var s = 0
+                        val startWeek = when {
+                            (weekCounts[currentWeekStart] ?: 0) >= target -> currentWeekStart
+                            (weekCounts[currentWeekStart.minusWeeks(1)] ?: 0) >= target -> currentWeekStart.minusWeeks(1)
+                            else -> null
+                        }
+                        if (startWeek != null) {
+                            var cursor: LocalDate = startWeek
+                            while ((weekCounts[cursor] ?: 0) >= target) {
+                                s++
+                                cursor = cursor.minusWeeks(1)
+                            }
+                        }
+                        s
+                    }
+                }
+
+                GoalProgress(
+                    goal = goal,
+                    activity = activityMap[goal.activityKey],
+                    completedCount = completedThisPeriod,
+                    isCompletedThisPeriod = isCompleted,
+                    isLoggedToday = loggedToday,
+                    currentStreak = streak
+                )
+            }
+        }
+
         internal fun computeStats(
             list: List<DiaryEntry>,
             allActivities: List<ActivityEntity>,
-            today: LocalDate = LocalDate.now()
+            today: LocalDate = LocalDate.now(),
+            completedGoalsCount: Int = 0
         ): StatsUiState {
-            if (list.isEmpty()) return StatsUiState()
+            if (list.isEmpty()) {
+                return StatsUiState(
+                    milestones = computeMilestones(0, 0, 0, 0, completedGoalsCount)
+                )
+            }
 
             val activityMap = allActivities.associateBy { it.key }
             val parsedEntries = list.mapNotNull { entry ->
                 val d = runCatching { LocalDate.parse(entry.date.trim()) }.getOrNull() ?: return@mapNotNull null
                 d to entry
             }
-            if (parsedEntries.isEmpty()) return StatsUiState()
+            if (parsedEntries.isEmpty()) {
+                return StatsUiState(
+                    milestones = computeMilestones(0, 0, 0, 0, completedGoalsCount)
+                )
+            }
 
             val validEntries = parsedEntries.map { it.second }
             val byDate = parsedEntries.groupBy({ it.first }, { it.second })
@@ -566,17 +1174,34 @@ class DiaryViewModel(
 
             val trend7 = buildTrend(dayAverages, today.minusDays(6), today)
             val trend30 = buildTrend(dayAverages, today.minusDays(29), today)
+            val thisMonth = YearMonth.from(today)
+            val trendMonth = buildTrend(dayAverages, thisMonth.atDay(1), today)
 
             val overallActivityCounts = mutableMapOf<String, Int>()
             val perMoodCounts = mutableMapOf<Mood, MutableMap<String, Int>>()
+            val activityMoodLevels = mutableMapOf<String, MutableList<Int>>()
 
             validEntries.forEach { entry ->
+                val level = entry.mood.level
                 val moodMap = perMoodCounts.getOrPut(entry.mood) { mutableMapOf() }
                 entry.activityKeys.forEach { key ->
                     overallActivityCounts[key] = (overallActivityCounts[key] ?: 0) + 1
                     moodMap[key] = (moodMap[key] ?: 0) + 1
+                    activityMoodLevels.getOrPut(key) { mutableListOf() }.add(level)
                 }
             }
+
+            fun resolveEntity(key: String): ActivityEntity =
+                activityMap[key] ?: ActivityEntity(
+                    key = key,
+                    label = key.replace('_', ' ')
+                        .lowercase(Locale.ROOT)
+                        .replaceFirstChar { ch ->
+                            if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
+                        },
+                    emoji = "⭐",
+                    category = ActivityCategory.HOBBIES.name
+                )
 
             fun resolveInsight(counts: Map<String, Int>, limit: Int): List<ActivityInsight> =
                 counts.entries
@@ -587,26 +1212,54 @@ class DiaryViewModel(
                                     ?: it.key.lowercase(Locale.ROOT)
                             }
                     )
-                    .map { (key, count) ->
-                        val entity = activityMap[key] ?: ActivityEntity(
-                            key = key,
-                            label = key.replace('_', ' ')
-                                .lowercase(Locale.ROOT)
-                                .replaceFirstChar { ch ->
-                                    if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
-                                },
-                            emoji = "⭐",
-                            category = ActivityCategory.HOBBIES.name
-                        )
-                        ActivityInsight(entity, count)
-                    }
+                    .map { (key, count) -> ActivityInsight(resolveEntity(key), count) }
                     .take(limit)
 
             val topActivities = resolveInsight(overallActivityCounts, 6)
+            val activityFrequencies = resolveInsight(overallActivityCounts, 20)
             val topByMood = Mood.entries.associateWith { mood ->
                 val map = perMoodCounts[mood] ?: emptyMap()
                 resolveInsight(map, 3)
             }.filterValues { it.isNotEmpty() }
+
+            val allCorrelations = activityMoodLevels.entries.map { (key, levels) ->
+                val pos = levels.count { it >= 4 }
+                val neu = levels.count { it == 3 }
+                val neg = levels.count { it <= 2 }
+                val avg = levels.average().toFloat()
+                ActivityCorrelation(
+                    activity = resolveEntity(key),
+                    totalEntries = levels.size,
+                    positiveCount = pos,
+                    neutralCount = neu,
+                    negativeCount = neg,
+                    averageMood = avg,
+                    deltaFromAverage = avg - overallAverage
+                )
+            }
+            val positiveCorrelations = allCorrelations
+                .filter { it.deltaFromAverage >= 0f && it.positiveCount > 0 }
+                .sortedWith(
+                    compareByDescending<ActivityCorrelation> { it.deltaFromAverage }
+                        .thenByDescending { it.positiveCount }
+                )
+                .take(5)
+            val negativeCorrelations = allCorrelations
+                .filter { it.deltaFromAverage < 0f && it.negativeCount > 0 }
+                .sortedWith(
+                    compareBy<ActivityCorrelation> { it.deltaFromAverage }
+                        .thenByDescending { it.negativeCount }
+                )
+                .take(5)
+
+            val photoEntryCount = validEntries.count { it.photoPaths.isNotEmpty() }
+            val milestones = computeMilestones(
+                totalEntries = validEntries.size,
+                bestStreak = maxOf(currentStreak, longest),
+                uniqueActivities = overallActivityCounts.size,
+                photoEntries = photoEntryCount,
+                completedGoals = completedGoalsCount
+            )
 
             return StatsUiState(
                 totalEntries = validEntries.size,
@@ -618,10 +1271,34 @@ class DiaryViewModel(
                 dayAverages = dayAverages,
                 trend7Days = trend7,
                 trend30Days = trend30,
+                trendMonth = trendMonth,
                 topActivities = topActivities,
-                topActivitiesByMood = topByMood
+                activityFrequencies = activityFrequencies,
+                topActivitiesByMood = topByMood,
+                positiveCorrelations = positiveCorrelations,
+                negativeCorrelations = negativeCorrelations,
+                milestones = milestones,
+                photoEntryCount = photoEntryCount
             )
         }
+
+        private fun computeMilestones(
+            totalEntries: Int,
+            bestStreak: Int,
+            uniqueActivities: Int,
+            photoEntries: Int,
+            completedGoals: Int
+        ): List<MilestoneBadge> = listOf(
+            MilestoneBadge("first_entry", "First Spark", "Log your first entry", "✨", totalEntries.coerceAtMost(1), 1, totalEntries >= 1),
+            MilestoneBadge("streak_7", "7-Day Orbit", "Maintain a 7-day streak", "🔥", bestStreak.coerceAtMost(7), 7, bestStreak >= 7),
+            MilestoneBadge("streak_30", "Lunar Cycle", "Maintain a 30-day streak", "🌕", bestStreak.coerceAtMost(30), 30, bestStreak >= 30),
+            MilestoneBadge("entries_10", "Stargazer", "Write 10 journal entries", "🔭", totalEntries.coerceAtMost(10), 10, totalEntries >= 10),
+            MilestoneBadge("entries_50", "Cosmic Chronicler", "Write 50 journal entries", "🪐", totalEntries.coerceAtMost(50), 50, totalEntries >= 50),
+            MilestoneBadge("entries_100", "Supernova Author", "Write 100 journal entries", "🌟", totalEntries.coerceAtMost(100), 100, totalEntries >= 100),
+            MilestoneBadge("activities_5", "Self-Aware", "Tag 5 different activities", "🧭", uniqueActivities.coerceAtMost(5), 5, uniqueActivities >= 5),
+            MilestoneBadge("photo_1", "Visual Memory", "Attach a photo to an entry", "📸", photoEntries.coerceAtMost(1), 1, photoEntries >= 1),
+            MilestoneBadge("goal_1", "Habit Builder", "Complete a daily/weekly goal", "🎯", completedGoals.coerceAtMost(1), 1, completedGoals >= 1)
+        )
 
         private fun buildTrend(
             dayAverages: Map<LocalDate, Float>,

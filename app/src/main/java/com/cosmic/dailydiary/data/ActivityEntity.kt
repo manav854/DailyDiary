@@ -9,10 +9,11 @@ data class ActivityEntity(
     val key: String,
     val label: String,
     val emoji: String,
-    /** ActivityCategory name: HEALTH, SOCIAL, WORK, HOBBIES */
+    /** ActivityCategory name: HEALTH, SLEEP, SOCIAL, WORK, HOBBIES, CHORES */
     val category: String,
     val isDefault: Boolean = false,
-    val sortOrder: Int = 100
+    val sortOrder: Int = 100,
+    val isArchived: Boolean = false
 ) {
     val categoryEnum: ActivityCategory
         get() = ActivityCategory.fromName(category)

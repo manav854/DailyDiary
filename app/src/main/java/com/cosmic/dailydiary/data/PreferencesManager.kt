@@ -65,6 +65,18 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean(KEY_DEFAULT_ACTIVITIES_SEEDED, false)
         set(value) = prefs.edit().putBoolean(KEY_DEFAULT_ACTIVITIES_SEEDED, value).apply()
 
+    var defaultMoodsSeeded: Boolean
+        get() = prefs.getBoolean(KEY_DEFAULT_MOODS_SEEDED, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEFAULT_MOODS_SEEDED, value).apply()
+
+    var legacyReminderMigrated: Boolean
+        get() = prefs.getBoolean(KEY_LEGACY_REMINDER_MIGRATED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LEGACY_REMINDER_MIGRATED, value).apply()
+
+    var biometricEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BIOMETRIC_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, value).apply()
+
     var reminderEnabled: Boolean
         get() = prefs.getBoolean(KEY_REMINDER_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_REMINDER_ENABLED, value).apply()
@@ -162,6 +174,9 @@ class PreferencesManager(context: Context) {
         private const val KEY_LAST_BACKUP_TS = "last_backup_timestamp"
         private const val KEY_LAST_BACKUP_COUNT = "last_backup_entry_count"
         private const val KEY_DEFAULT_ACTIVITIES_SEEDED = "default_activities_seeded"
+        private const val KEY_DEFAULT_MOODS_SEEDED = "default_moods_seeded"
+        private const val KEY_LEGACY_REMINDER_MIGRATED = "legacy_reminder_migrated"
+        private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
         private const val KEY_REMINDER_ENABLED = "reminder_enabled"
         private const val KEY_REMINDER_HOUR = "reminder_hour"
         private const val KEY_REMINDER_MINUTE = "reminder_minute"

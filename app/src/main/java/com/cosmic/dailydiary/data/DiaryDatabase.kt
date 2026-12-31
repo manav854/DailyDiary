@@ -8,8 +8,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [DiaryEntry::class, ActivityEntity::class],
-    version = 2,
+    entities = [
+        DiaryEntry::class,
+        ActivityEntity::class,
+        MoodEntity::class,
+        GoalEntity::class,
+        ReminderEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class DiaryDatabase : RoomDatabase() {
@@ -37,6 +43,75 @@ abstract class DiaryDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Extend diary_entries with local photos, custom mood key, and writing template id
+                db.execSQL(
+                    "ALTER TABLE `diary_entries` ADD COLUMN `photoPathsCsv` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `diary_entries` ADD COLUMN `customMoodKey` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `diary_entries` ADD COLUMN `templateId` TEXT NOT NULL DEFAULT ''"
+                )
+                // Extend custom_activities with archive support
+                db.execSQL(
+                    "ALTER TABLE `custom_activities` ADD COLUMN `isArchived` INTEGER NOT NULL DEFAULT 0"
+                )
+                // Move built-in SLEEP activity to its new dedicated SLEEP group
+                db.execSQL(
+                    "UPDATE `custom_activities` SET `category` = 'SLEEP' WHERE `key` = 'SLEEP' AND `isDefault` = 1"
+                )
+                // Custom moods table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_moods` (
+                        `key` TEXT NOT NULL,
+                        `level` INTEGER NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `iconKey` TEXT NOT NULL,
+                        `colorHex` INTEGER NOT NULL,
+                        `secondaryColorHex` INTEGER NOT NULL,
+                        `cosmicTag` TEXT NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        PRIMARY KEY(`key`)
+                    )
+                    """.trimIndent()
+                )
+                // Goals & habit tracker table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `goals` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `activityKey` TEXT NOT NULL,
+                        `period` TEXT NOT NULL,
+                        `targetCount` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                // Multiple daily reminders table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reminders` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `hour` INTEGER NOT NULL,
+                        `minute` INTEGER NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): DiaryDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -44,7 +119,7 @@ abstract class DiaryDatabase : RoomDatabase() {
                     DiaryDatabase::class.java,
                     "cosmic_daily_diary.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

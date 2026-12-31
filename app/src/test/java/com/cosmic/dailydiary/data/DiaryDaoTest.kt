@@ -124,4 +124,39 @@ class DiaryDaoTest {
         assertEquals(listOf("A", "C"), dao.getAllActivitiesOnce().map { it.key })
         assertEquals(2, dao.getActivityCount())
     }
+
+    @Test
+    fun customMoodsGoalsAndReminders_crudAndOrdering() = runTest {
+        // Moods sorted by sortOrder ASC, level DESC, label ASC
+        dao.insertMoodsIgnore(
+            listOf(
+                MoodEntity("M2", 3, "Calm", "spa", 0xFF4EA8DEL, 0xFF8CCCF2L, sortOrder = 2),
+                MoodEntity("M1", 5, "Peak", "awesome", 0xFFFF8C42L, 0xFFFFD166L, sortOrder = 1)
+            )
+        )
+        assertEquals(2, dao.getMoodCount())
+        assertEquals(listOf("M1", "M2"), dao.observeAllMoods().first().map { it.key })
+        dao.deleteMoodByKey("M2")
+        assertEquals(1, dao.getMoodCount())
+
+        // Goals sorted by isArchived ASC, createdAt ASC
+        dao.insertGoalsIgnore(
+            listOf(
+                GoalEntity("G_ARCH", "Old", "WORK", GoalPeriod.DAILY.name, 1, isArchived = true, createdAt = 1L),
+                GoalEntity("G_NEW", "New", "SLEEP", GoalPeriod.WEEKLY.name, 5, isArchived = false, createdAt = 10L),
+                GoalEntity("G_FIRST", "First", "EXERCISE", GoalPeriod.WEEKLY.name, 3, isArchived = false, createdAt = 5L)
+            )
+        )
+        assertEquals(listOf("G_FIRST", "G_NEW", "G_ARCH"), dao.observeAllGoals().first().map { it.id })
+        dao.deleteGoalById("G_ARCH")
+        assertEquals(2, dao.getAllGoalsOnce().size)
+
+        // Reminders sorted by hour ASC, minute ASC, id ASC
+        val lateId = dao.upsertReminder(ReminderEntity(label = "Night", hour = 22, minute = 0))
+        val earlyId = dao.upsertReminder(ReminderEntity(label = "Morning", hour = 7, minute = 30))
+        assertTrue(lateId > 0 && earlyId > 0)
+        assertEquals(listOf("Morning", "Night"), dao.observeAllReminders().first().map { it.label })
+        dao.deleteReminderById(lateId)
+        assertEquals(listOf("Morning"), dao.getAllRemindersOnce().map { it.label })
+    }
 }

@@ -79,6 +79,26 @@ fun Mood.readableColor(isDark: Boolean): Color = if (isDark) {
     }
 }
 
+/**
+ * Ensures arbitrary user-picked mood colors remain readable when used as foreground text or icons
+ * on light themes (e.g., Warm Cream Minimal).
+ */
+fun Color.readableOnTheme(isDark: Boolean): Color {
+    if (isDark) return this
+    val luminance = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+    return if (luminance > 0.34f) {
+        val factor = ((luminance - 0.14f) / luminance).coerceIn(0.35f, 0.72f)
+        Color(
+            red = (red * (1f - factor * 0.65f)).coerceIn(0f, 1f),
+            green = (green * (1f - factor * 0.65f)).coerceIn(0f, 1f),
+            blue = (blue * (1f - factor * 0.65f)).coerceIn(0f, 1f),
+            alpha = alpha
+        )
+    } else {
+        this
+    }
+}
+
 @Immutable
 data class DiaryPalette(
     val isDark: Boolean,

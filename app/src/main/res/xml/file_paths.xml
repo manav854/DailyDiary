@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="shared_backups" path="shared_backups/" />
     <files-path name="backups" path="backups/" />
+    <files-path name="photos" path="photos/" />
 </paths>
