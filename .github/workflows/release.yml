@@ -7,21 +7,33 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g., v1.0.0)'
+        description: 'Release tag name (e.g., v1.2.4)'
         required: true
-        default: 'v1.0.0'
         type: string
+      allow_ephemeral_signing:
+        description: 'If secrets are unset, build an artifact-only test APK with a random temporary key (does NOT publish a GitHub Release)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -35,84 +47,278 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Resolve release tag and version
+      - name: Resolve and validate release tag and version
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
           else
-            TAG="${GITHUB_REF_NAME}"
+            TAG="$REF_NAME"
           fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '$TAG'. Expected semantic version tag like v1.2.4."
+            exit 1
+          fi
+
           VERSION="${TAG#v}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Building release $TAG (versionName=$VERSION)"
 
       - name: Prepare release signing keystore
+        id: signing
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          ALLOW_EPHEMERAL: ${{ inputs.allow_ephemeral_signing }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
         run: |
+          set -euo pipefail
+          umask 077
           KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-          SET_COUNT=0
-          [ -n "$KEYSTORE_BASE64" ] && SET_COUNT=$((SET_COUNT + 1))
-          [ -n "$KEYSTORE_PASSWORD" ] && SET_COUNT=$((SET_COUNT + 1))
-          [ -n "$KEY_ALIAS" ] && SET_COUNT=$((SET_COUNT + 1))
-          [ -n "$KEY_PASSWORD" ] && SET_COUNT=$((SET_COUNT + 1))
+          EPHEMERAL_ALIAS_FILE="$RUNNER_TEMP/ephemeral_alias"
+          EPHEMERAL_PASS_FILE="$RUNNER_TEMP/ephemeral_pass"
+          rm -f "$KEYSTORE_PATH" "$EPHEMERAL_ALIAS_FILE" "$EPHEMERAL_PASS_FILE"
 
-          if [ "$SET_COUNT" -eq 4 ]; then
+          MISSING=()
+          [ -z "$KEYSTORE_BASE64" ] && MISSING+=("KEYSTORE_BASE64")
+          [ -z "$KEYSTORE_PASSWORD" ] && MISSING+=("KEYSTORE_PASSWORD")
+          [ -z "$KEY_ALIAS" ] && MISSING+=("KEY_ALIAS")
+          [ -z "$KEY_PASSWORD" ] && MISSING+=("KEY_PASSWORD")
+
+          extract_cert_sha256() {
+            local ks="$1"
+            local alias_name="$2"
+            local pass_env="$3"
+            local out
+            out="$(LC_ALL=C keytool -list -v -keystore "$ks" -storepass:env "$pass_env" -alias "$alias_name")"
+            if ! printf '%s\n' "$out" | grep -q 'Entry type: PrivateKeyEntry'; then
+              echo "::error::Keystore alias does not refer to a PrivateKeyEntry." >&2
+              exit 1
+            fi
+            printf '%s\n' "$out" | awk -F': ' '/SHA256:/ {print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]'
+          }
+
+          if [ "${#MISSING[@]}" -eq 0 ]; then
             echo "Using persistent repository signing keystore from GitHub Secrets."
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
-            keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
-            STORE_PASS="$KEYSTORE_PASSWORD"
-            ALIAS="$KEY_ALIAS"
-            KEY_PASS="$KEY_PASSWORD"
-          elif [ "$SET_COUNT" -gt 0 ]; then
-            echo "::error::Partial signing configuration detected ($SET_COUNT/4 secrets set). Configure all four GitHub Secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
-            exit 1
-          else
-            echo "::warning::No signing secrets configured; generating a temporary release keystore. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD (see README.md) to enable seamless in-place updates."
-            STORE_PASS="dailydiary-release"
-            ALIAS="dailydiary"
-            KEY_PASS="dailydiary-release"
-            keytool -genkeypair -v \
+            chmod 600 "$KEYSTORE_PATH"
+            if [ ! -s "$KEYSTORE_PATH" ]; then
+              echo "::error::Decoded KEYSTORE_BASE64 is empty."
+              exit 1
+            fi
+
+            CERT_SHA256="$(extract_cert_sha256 "$KEYSTORE_PATH" "$KEY_ALIAS" KEYSTORE_PASSWORD)"
+            if [[ ! "$CERT_SHA256" =~ ^[0-9A-F]{64}$ ]]; then
+              echo "::error::Could not extract a valid SHA-256 certificate fingerprint from the keystore."
+              exit 1
+            fi
+
+            KS_META="$(LC_ALL=C keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD)"
+            if printf '%s\n' "$KS_META" | grep -qi 'Keystore type: PKCS12'; then
+              if [ "$KEYSTORE_PASSWORD" != "$KEY_PASSWORD" ]; then
+                echo "::error::PKCS12 keystores do not support separate store and key passwords. Set KEY_PASSWORD equal to KEYSTORE_PASSWORD (or convert the keystore to JKS)."
+                exit 1
+              fi
+            fi
+
+            # Verify private key password works without modifying the keystore or passing passwords on argv
+            LC_ALL=C keytool -certreq \
               -keystore "$KEYSTORE_PATH" \
-              -storepass "$STORE_PASS" \
-              -alias "$ALIAS" \
-              -keypass "$KEY_PASS" \
+              -alias "$KEY_ALIAS" \
+              -storepass:env KEYSTORE_PASSWORD \
+              -keypass:env KEY_PASSWORD \
+              -file /dev/null
+
+            if [ -n "$EXPECTED_CERT_SHA256" ]; then
+              NORMALIZED_EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+              if [[ ! "$NORMALIZED_EXPECTED" =~ ^[0-9A-F]{64}$ ]]; then
+                echo "::error::EXPECTED_CERT_SHA256 secret is not a valid 64-character SHA-256 hex fingerprint."
+                exit 1
+              fi
+              if [ "$CERT_SHA256" != "$NORMALIZED_EXPECTED" ]; then
+                echo "::error::Keystore certificate SHA-256 ($CERT_SHA256) does not match EXPECTED_CERT_SHA256 ($NORMALIZED_EXPECTED)."
+                exit 1
+              fi
+              echo "Verified keystore certificate matches EXPECTED_CERT_SHA256."
+            fi
+
+            echo "signing_mode=persistent" >> "$GITHUB_OUTPUT"
+            echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+            echo "Verified PrivateKeyEntry fingerprint SHA-256: $CERT_SHA256"
+
+          elif [ "${#MISSING[@]}" -lt 4 ]; then
+            echo "::error::Partial signing configuration detected. Missing secrets: ${MISSING[*]}"
+            exit 1
+
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_EPHEMERAL" = "true" ]; then
+            echo "::warning::No signing secrets configured; using a random temporary keystore because allow_ephemeral_signing=true. GitHub Release publishing will be SKIPPED so this APK is never served by the in-app updater."
+            TEMP_PASS="$(openssl rand -base64 32)"
+            TEMP_ALIAS="ephemeral-$(openssl rand -hex 4)"
+            echo "::add-mask::$TEMP_PASS"
+            export TEMP_PASS
+
+            LC_ALL=C keytool -genkeypair \
+              -storetype PKCS12 \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass:env TEMP_PASS \
+              -alias "$TEMP_ALIAS" \
+              -keypass:env TEMP_PASS \
               -keyalg RSA \
               -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=DailyDiary, OU=Release, O=DailyDiary, L=Cosmic, S=Orbit, C=US"
+              -validity 2 \
+              -dname "CN=DailyDiary Ephemeral Test, OU=CI, O=DailyDiary, C=US"
+            chmod 600 "$KEYSTORE_PATH"
+
+            CERT_SHA256="$(extract_cert_sha256 "$KEYSTORE_PATH" "$TEMP_ALIAS" TEMP_PASS)"
+            if [[ ! "$CERT_SHA256" =~ ^[0-9A-F]{64}$ ]]; then
+              echo "::error::Could not extract SHA-256 fingerprint from ephemeral keystore."
+              exit 1
+            fi
+
+            # Store ephemeral credentials in 0600 raw files (deleted in always() cleanup), never in GITHUB_ENV
+            printf '%s' "$TEMP_ALIAS" > "$EPHEMERAL_ALIAS_FILE"
+            printf '%s' "$TEMP_PASS" > "$EPHEMERAL_PASS_FILE"
+            chmod 600 "$EPHEMERAL_ALIAS_FILE" "$EPHEMERAL_PASS_FILE"
+
+            echo "signing_mode=ephemeral" >> "$GITHUB_OUTPUT"
+            echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+
+          else
+            echo "::error::Release signing secrets are missing (${MISSING[*]}). Refusing to publish a release signed with an untrusted temporary key. Configure all 4 secrets (see README.md), or use workflow_dispatch with allow_ephemeral_signing=true for an artifact-only test build."
+            exit 1
           fi
-          echo "RELEASE_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-          echo "RELEASE_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
-          echo "RELEASE_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
-          echo "RELEASE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
-        run: ./gradlew assembleRelease --stacktrace -PversionName="${{ steps.meta.outputs.version }}"
-
-      - name: Verify APK output
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ls -lh app/build/outputs/apk/release/
-          test -f app/build/outputs/apk/release/app-release.apk
+          set -euo pipefail
+          export RELEASE_STORE_FILE="$KEYSTORE_PATH"
+          if [ "$SIGNING_MODE" = "persistent" ]; then
+            export RELEASE_STORE_PASSWORD="$KEYSTORE_PASSWORD"
+            export RELEASE_KEY_ALIAS="$KEY_ALIAS"
+            export RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+          elif [ "$SIGNING_MODE" = "ephemeral" ]; then
+            TEMP_ALIAS="$(cat "$RUNNER_TEMP/ephemeral_alias")"
+            TEMP_PASS="$(cat "$RUNNER_TEMP/ephemeral_pass")"
+            export RELEASE_STORE_PASSWORD="$TEMP_PASS"
+            export RELEASE_KEY_ALIAS="$TEMP_ALIAS"
+            export RELEASE_KEY_PASSWORD="$TEMP_PASS"
+          else
+            echo "::error::Unknown signing_mode '$SIGNING_MODE'."
+            exit 1
+          fi
+
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 6))
+          echo "Building signed release versionName=$VERSION versionCode=$VERSION_CODE"
+          ./gradlew assembleRelease --stacktrace -PrequireReleaseSigning=true -PversionCode="$VERSION_CODE" -PversionName="$VERSION"
+
+      - name: Verify APK signature, identity, and checksum
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          EXPECTED_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
+          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Expected signed APK at $APK_PATH, but it was not produced."
+            exit 1
+          fi
+          if [ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+            echo "::error::Unexpected unsigned APK found in release output directory."
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+
+          VERIFY_OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_PATH")"
+          printf '%s\n' "$VERIFY_OUTPUT"
+
+          if ! printf '%s\n' "$VERIFY_OUTPUT" | grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true'; then
+            echo "::error::APK is missing a valid APK Signature Scheme v2 signature."
+            exit 1
+          fi
+          if ! printf '%s\n' "$VERIFY_OUTPUT" | grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true'; then
+            echo "::error::APK is missing a valid APK Signature Scheme v3 signature."
+            exit 1
+          fi
+
+          APK_CERT_SHA256="$(printf '%s\n' "$VERIFY_OUTPUT" | awk -F': ' '/certificate SHA-256 digest:/ {print $2; exit}' | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+          if [ "$APK_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::APK signing cert SHA-256 ($APK_CERT_SHA256) does not match expected keystore cert ($EXPECTED_CERT_SHA256)."
+            exit 1
+          fi
+
+          # Capture full output before taking line 1 to avoid SIGPIPE (exit 141) under pipefail
+          BADGING_FULL="$("$AAPT2" dump badging "$APK_PATH")"
+          BADGING="$(printf '%s\n' "$BADGING_FULL" | sed -n '1p')"
+          echo "Badging: $BADGING"
+          if ! printf '%s\n' "$BADGING" | grep -qF "name='com.manav.dailydiary'"; then
+            echo "::error::Unexpected applicationId in APK badging: $BADGING"
+            exit 1
+          fi
+          if ! printf '%s\n' "$BADGING" | grep -qF "versionName='$VERSION'"; then
+            echo "::error::APK versionName does not match tag version '$VERSION': $BADGING"
+            exit 1
+          fi
+
+          APK_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          printf '%s  app-release.apk\n' "$APK_SHA256" > app/build/outputs/apk/release/app-release.apk.sha256
+          ls -lh app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/app-release.apk.sha256
+
+          {
+            echo "### Release Verification Summary"
+            echo "- **Signing mode:** \`$SIGNING_MODE\`"
+            echo "- **Version:** \`$VERSION\`"
+            echo "- **APK SHA-256:** \`$APK_SHA256\`"
+            echo "- **Signing cert SHA-256:** \`$APK_CERT_SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-release
-          path: app/build/outputs/apk/release/app-release.apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/app-release.apk.sha256
           if-no-files-found: error
 
       - name: Publish GitHub Release
+        if: ${{ steps.signing.outputs.signing_mode == 'persistent' }}
         uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "DailyDiary ${{ steps.meta.outputs.tag }}"
           generate_release_notes: true
-          files: app/build/outputs/apk/release/app-release.apk
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          body: |
+            Signed with persistent certificate SHA-256: `${{ steps.signing.outputs.cert_sha256 }}`
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/app-release.apk.sha256
+
+      - name: Cleanup temporary signing files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/ephemeral_alias" "$RUNNER_TEMP/ephemeral_pass"

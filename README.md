@@ -38,12 +38,13 @@ To ensure every GitHub Release APK updates your installed app in place:
 2. **Base64-encode the keystore:**
    - macOS / Linux: `base64 -w 0 dailydiary-release.jks` (macOS: `base64 -i dailydiary-release.jks | tr -d '\n'`)
    - Windows (PowerShell): `[Convert]::ToBase64String([IO.File]::ReadAllBytes("dailydiary-release.jks"))`
-3. **Add these 4 repository secrets** in **GitHub → Settings → Secrets and variables → Actions**:
+3. **Add these 4 required repository secrets** (plus optional certificate pinning) in **GitHub → Settings → Secrets and variables → Actions**:
    - `KEYSTORE_BASE64` — the single-line base64 string from step 2
    - `KEYSTORE_PASSWORD` — your keystore password
    - `KEY_ALIAS` — e.g. `dailydiary`
    - `KEY_PASSWORD` — your key password
-4. **If secrets are not added yet:** `.github/workflows/release.yml` emits a warning and falls back to a temporary auto-signed keystore so builds still succeed, though Android requires uninstalling/reinstalling between temp-signed builds. Setting all 4 secrets switches builds permanently to seamless in-place updates.
+   - `EXPECTED_CERT_SHA256` *(optional, recommended)* — 64-char SHA-256 fingerprint of your signing certificate (`keytool -list -v -keystore dailydiary-release.jks -alias dailydiary`) to block accidental key swaps.
+4. **Fail-closed safety:** If any of the 4 required secrets are missing, tag-triggered release builds **fail closed** instead of publishing an untrusted ephemeral-signed release to the in-app auto-updater. For non-release smoke tests before secrets are configured, run *Actions → Release Signed APK* manually with `allow_ephemeral_signing=true`—this signs with a random masked password, uploads the APK as a workflow artifact only, and **skips** publishing a GitHub Release.
 
 ## Releases
-Pushing a version tag like `v1.2.4` (or triggering *Actions → Release Signed APK*) runs `.github/workflows/release.yml`, builds a signed `app-release.apk`, and publishes a GitHub Release automatically.
+Pushing a semantic version tag like `v1.2.4` (or triggering *Actions → Release Signed APK* once the 4 signing secrets are configured) runs `.github/workflows/release.yml`, verifies the keystore and APK signature (`apksigner` + `aapt2`), generates `app-release.apk.sha256`, and publishes the GitHub Release automatically.

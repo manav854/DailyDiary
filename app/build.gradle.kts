@@ -13,31 +13,54 @@ android {
         applicationId = "com.manav.dailydiary"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 8
-        versionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.4"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 7
+        versionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val releaseStoreFilePath = System.getenv("RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }
-    val releaseStoreFile = releaseStoreFilePath?.let { file(it) }
-    if (releaseStoreFile != null && !releaseStoreFile.exists()) {
-        throw GradleException("RELEASE_STORE_FILE is set to '$releaseStoreFilePath', but the keystore file does not exist.")
+    val releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val signingVars = mapOf(
+        "RELEASE_STORE_FILE" to releaseStoreFilePath,
+        "RELEASE_STORE_PASSWORD" to releaseStorePassword,
+        "RELEASE_KEY_ALIAS" to releaseKeyAlias,
+        "RELEASE_KEY_PASSWORD" to releaseKeyPassword
+    )
+    val missingSigningVars = signingVars.filterValues { it == null }.keys
+    val hasPartialSigning = missingSigningVars.isNotEmpty() && missingSigningVars.size < signingVars.size
+    if (hasPartialSigning) {
+        throw GradleException(
+            "Partial release signing configuration detected. Missing environment variable(s): ${missingSigningVars.joinToString(", ")}"
+        )
     }
-    val hasReleaseSigning = releaseStoreFile != null
+
+    val requireReleaseSigning = (project.findProperty("requireReleaseSigning") as? String)
+        ?.equals("true", ignoreCase = true) == true
+    val hasReleaseSigning = missingSigningVars.isEmpty()
+    if (requireReleaseSigning && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing is required (-PrequireReleaseSigning=true), but missing: ${missingSigningVars.joinToString(", ")}"
+        )
+    }
+
+    val releaseStoreFile = releaseStoreFilePath?.let { file(it) }
+    if (releaseStoreFile != null && (!releaseStoreFile.isFile || releaseStoreFile.length() <= 0L)) {
+        throw GradleException("RELEASE_STORE_FILE must point to an existing, non-empty keystore file.")
+    }
 
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = releaseStoreFile
-                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
-                    ?: throw GradleException("RELEASE_STORE_PASSWORD must be set when RELEASE_STORE_FILE is provided.")
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                    ?: throw GradleException("RELEASE_KEY_ALIAS must be set when RELEASE_STORE_FILE is provided.")
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
-                    ?: throw GradleException("RELEASE_KEY_PASSWORD must be set when RELEASE_STORE_FILE is provided.")
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
                 enableV1Signing = true
                 enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -83,6 +106,7 @@ android {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)

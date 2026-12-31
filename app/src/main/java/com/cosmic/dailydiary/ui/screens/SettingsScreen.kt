@@ -1,7 +1,6 @@
 package com.cosmic.dailydiary.ui.screens
 
 import android.Manifest
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -156,6 +155,12 @@ private data class SettingsBanner(
     val isError: Boolean = false
 )
 
+private data class BackupErrorInfo(
+    val title: String,
+    val description: String,
+    val detail: String
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -223,7 +228,7 @@ fun SettingsScreen(
     var collapsedGroups by remember { mutableStateOf<Set<ActivityCategory>>(emptySet()) }
 
     var banner by remember { mutableStateOf<SettingsBanner?>(null) }
-    var restoreErrorDetail by remember { mutableStateOf<String?>(null) }
+    var backupErrorInfo by remember { mutableStateOf<BackupErrorInfo?>(null) }
 
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
@@ -236,6 +241,15 @@ fun SettingsScreen(
             message,
             if (isError) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
         ).show()
+    }
+
+    fun showDetailedError(title: String, prefix: String, error: Throwable) {
+        banner = SettingsBanner(friendlyError(prefix, error), isError = true)
+        backupErrorInfo = BackupErrorInfo(
+            title = title,
+            description = "$prefix. Exact error details:",
+            detail = formatDetailedError(error)
+        )
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -287,7 +301,7 @@ fun SettingsScreen(
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                showFeedback(friendlyError("Export failed", err), isError = true)
+                showDetailedError("Export Failed", "Could not export backup", err)
             }
         }
     }
@@ -305,21 +319,16 @@ fun SettingsScreen(
                 showFeedback("Restored $entryCount new entries & synced $activityCount activities!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                banner = SettingsBanner(friendlyError("Restore failed", err), isError = true)
-                restoreErrorDetail = formatDetailedError(err)
+                showDetailedError("Restore Failed", "Could not restore your backup", err)
             }
         }
     }
 
-    // SAF CSV Export
+    // SAF CSV Export (ActivityResultContracts.CreateDocument)
     val exportCsvLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val uri = result.data?.data ?: run {
-            showFeedback("No save destination selected for CSV export.", isError = true)
-            return@rememberLauncherForActivityResult
-        }
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
                 val csv = onExportCsv()
@@ -336,20 +345,16 @@ fun SettingsScreen(
                 showFeedback("CSV exported successfully!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                showFeedback(friendlyError("CSV export failed", err), isError = true)
+                showDetailedError("CSV Export Failed", "Could not export CSV file", err)
             }
         }
     }
 
-    // SAF PDF Export
+    // SAF PDF Export (ActivityResultContracts.CreateDocument)
     val exportPdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val uri = result.data?.data ?: run {
-            showFeedback("No save destination selected for PDF export.", isError = true)
-            return@rememberLauncherForActivityResult
-        }
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -361,7 +366,7 @@ fun SettingsScreen(
                 showFeedback("PDF report exported successfully!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                showFeedback(friendlyError("PDF export failed", err), isError = true)
+                showDetailedError("PDF Export Failed", "Could not export PDF report", err)
             }
         }
     }
@@ -660,8 +665,7 @@ fun SettingsScreen(
                                 }
                                 .onFailure { err ->
                                     if (err is CancellationException) throw err
-                                    banner = SettingsBanner(friendlyError("Restore failed", err), isError = true)
-                                    restoreErrorDetail = formatDetailedError(err)
+                                    showDetailedError("Restore Failed", "Could not restore local backup", err)
                                 }
                         }
                     },
@@ -714,7 +718,7 @@ fun SettingsScreen(
                             showFeedback("Tap \"Drive\" in the Share Sheet and choose a folder to save.")
                         }.onFailure { err ->
                             if (err is CancellationException) throw err
-                            showFeedback(friendlyError("Backup share failed", err), isError = true)
+                            showDetailedError("Export Failed", "Could not share backup to Google Drive", err)
                         }
                     }
                 },
@@ -734,7 +738,7 @@ fun SettingsScreen(
                         runCatching {
                             createDocumentLauncher.launch("DailyDiary_Backup_${LocalDate.now()}.json")
                         }.onFailure { err ->
-                            showFeedback(friendlyError("Could not open file picker", err), isError = true)
+                            showDetailedError("Export Failed", "Could not open file picker", err)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -752,7 +756,7 @@ fun SettingsScreen(
                         runCatching {
                             openDocumentLauncher.launch(arrayOf("application/json", "*/*"))
                         }.onFailure { err ->
-                            showFeedback(friendlyError("Could not open file picker", err), isError = true)
+                            showDetailedError("Restore Failed", "Could not open file picker", err)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -770,13 +774,8 @@ fun SettingsScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = {
-                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "application/pdf"
-                            putExtra(Intent.EXTRA_TITLE, "DailyDiary_report_${LocalDate.now()}.pdf")
-                        }
-                        runCatching { exportPdfLauncher.launch(intent) }
-                            .onFailure { err -> showFeedback(friendlyError("No file picker for PDF export", err), isError = true) }
+                        runCatching { exportPdfLauncher.launch("DailyDiary_report_${LocalDate.now()}.pdf") }
+                            .onFailure { err -> showDetailedError("PDF Export Failed", "Could not open file picker", err) }
                     },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -790,13 +789,8 @@ fun SettingsScreen(
 
                 OutlinedButton(
                     onClick = {
-                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "text/csv"
-                            putExtra(Intent.EXTRA_TITLE, "DailyDiary_export_${LocalDate.now()}.csv")
-                        }
-                        runCatching { exportCsvLauncher.launch(intent) }
-                            .onFailure { err -> showFeedback(friendlyError("No file picker for CSV export", err), isError = true) }
+                        runCatching { exportCsvLauncher.launch("DailyDiary_export_${LocalDate.now()}.csv") }
+                            .onFailure { err -> showDetailedError("CSV Export Failed", "Could not open file picker", err) }
                     },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -1173,15 +1167,17 @@ fun SettingsScreen(
         )
     }
 
-    restoreErrorDetail?.let { detail ->
+    backupErrorInfo?.let { errorInfo ->
         RestoreErrorDialog(
-            detail = detail,
+            title = errorInfo.title,
+            description = errorInfo.description,
+            detail = errorInfo.detail,
             onCopy = {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clipboard?.setPrimaryClip(ClipData.newPlainText("DailyDiary Restore Error", detail))
+                clipboard?.setPrimaryClip(ClipData.newPlainText("DailyDiary Error", errorInfo.detail))
                 Toast.makeText(context, "Error copied to clipboard", Toast.LENGTH_SHORT).show()
             },
-            onDismiss = { restoreErrorDetail = null }
+            onDismiss = { backupErrorInfo = null }
         )
     }
 
@@ -1385,6 +1381,8 @@ private fun SetPinDialog(
 
 @Composable
 private fun RestoreErrorDialog(
+    title: String,
+    description: String,
     detail: String,
     onCopy: () -> Unit,
     onDismiss: () -> Unit
@@ -1408,13 +1406,13 @@ private fun RestoreErrorDialog(
                     tint = errorColor,
                     modifier = Modifier.size(24.dp)
                 )
-                Text("Restore Failed", style = MaterialTheme.typography.titleLarge)
+                Text(title, style = MaterialTheme.typography.titleLarge)
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Could not restore your backup. Exact error details:",
+                    text = description,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textSecondary
                 )

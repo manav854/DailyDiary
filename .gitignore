@@ -18,6 +18,10 @@ local.properties
 *.jks
 *.keystore
 *.p12
+*.pfx
+*.b64
+keystore.properties
+signing.properties
 
 # APK / AAB outputs
 *.apk
