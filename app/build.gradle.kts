@@ -10,30 +10,43 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.cosmic.dailydiary"
+        applicationId = "com.manav.dailydiary"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 5
-        versionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.0"
+        versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 6
+        versionName = (project.findProperty("versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    val releaseStoreFilePath = System.getenv("RELEASE_STORE_FILE")
-    val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() && file(releaseStoreFilePath).exists()
+    val releaseStoreFilePath = System.getenv("RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }
+    val releaseStoreFile = releaseStoreFilePath?.let { file(it) }
+    if (releaseStoreFile != null && !releaseStoreFile.exists()) {
+        throw GradleException("RELEASE_STORE_FILE is set to '$releaseStoreFilePath', but the keystore file does not exist.")
+    }
+    val hasReleaseSigning = releaseStoreFile != null
 
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(releaseStoreFilePath!!)
-                storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+                storeFile = releaseStoreFile
+                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+                    ?: throw GradleException("RELEASE_STORE_PASSWORD must be set when RELEASE_STORE_FILE is provided.")
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                    ?: throw GradleException("RELEASE_KEY_ALIAS must be set when RELEASE_STORE_FILE is provided.")
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                    ?: throw GradleException("RELEASE_KEY_PASSWORD must be set when RELEASE_STORE_FILE is provided.")
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
 
     buildTypes {
+        debug {
+            // Explicitly keep no applicationIdSuffix so debug/release share com.manav.dailydiary
+            applicationIdSuffix = null
+        }
         release {
             isMinifyEnabled = false
             if (hasReleaseSigning) {
@@ -57,6 +70,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

@@ -124,7 +124,7 @@ fun mockAppContext(
 ): Context {
     val context = mock(Context::class.java)
     `when`(context.applicationContext).thenReturn(context)
-    `when`(context.packageName).thenReturn("com.cosmic.dailydiary")
+    `when`(context.packageName).thenReturn("com.manav.dailydiary")
     `when`(context.getSharedPreferences(anyString(), anyInt())).thenReturn(prefs)
     `when`(context.filesDir).thenReturn(filesDir)
     `when`(context.cacheDir).thenReturn(cacheDir)

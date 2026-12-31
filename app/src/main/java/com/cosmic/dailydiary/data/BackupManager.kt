@@ -35,7 +35,7 @@ object BackupManager {
         val appContext = context.applicationContext
         val file = synchronized(fileLock) {
             val dir = ensureDir(File(appContext.cacheDir, SHARED_BACKUP_DIR))
-            val target = File(dir, "DailyDiary_backup_${LocalDate.now()}.json")
+            val target = File(dir, "DailyDiary_Backup_${LocalDate.now()}.json")
             writeAtomically(target, json)
             cleanupStaleSharedFiles(dir, keepName = target.name)
             target

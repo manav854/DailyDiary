@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -36,9 +37,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LightMode
@@ -56,7 +60,6 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
@@ -98,10 +101,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cosmic.dailydiary.BuildConfig
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
 import com.cosmic.dailydiary.data.BackupManager
+import com.cosmic.dailydiary.data.BugReportHelper
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
@@ -211,6 +216,15 @@ fun SettingsScreen(
 
     var banner by remember { mutableStateOf<SettingsBanner?>(null) }
 
+    fun showFeedback(message: String, isError: Boolean = false) {
+        banner = SettingsBanner(message, isError = isError)
+        Toast.makeText(
+            context,
+            message,
+            if (isError) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        ).show()
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -226,22 +240,18 @@ fun SettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotifPermission = granted
-        banner = if (granted) {
-            SettingsBanner("Notification permission granted!")
+        if (granted) {
+            showFeedback("Notification permission granted!")
         } else {
-            SettingsBanner("Notification permission denied", isError = true)
+            showFeedback("Notification permission denied", isError = true)
         }
     }
 
-    // SAF JSON Backup (ACTION_CREATE_DOCUMENT)
+    // SAF JSON Export (ActivityResultContracts.CreateDocument)
     val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val uri = result.data?.data ?: run {
-            banner = SettingsBanner("No save destination selected.", isError = true)
-            return@rememberLauncherForActivityResult
-        }
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
                 val json = onExportJson()
@@ -258,35 +268,31 @@ fun SettingsScreen(
             }.onSuccess {
                 onExternalBackupSaved()
                 val isDrive = uri.authority?.contains("docs", ignoreCase = true) == true
-                banner = SettingsBanner(
-                    if (isDrive) "Backup saved to Google Drive!"
-                    else "Saved to chosen folder. Tip: tap ☰ → Drive or use Send to Drive."
+                showFeedback(
+                    if (isDrive) "Backup exported to Google Drive!"
+                    else "Backup file exported successfully!"
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                banner = SettingsBanner(friendlyError("Backup failed", err), isError = true)
+                showFeedback(friendlyError("Export failed", err), isError = true)
             }
         }
     }
 
-    // SAF JSON Restore (ACTION_OPEN_DOCUMENT)
+    // SAF JSON Restore (ActivityResultContracts.OpenDocument with ["application/json", "*/*"])
     val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val uri = result.data?.data ?: run {
-            banner = SettingsBanner("No backup file selected.", isError = true)
-            return@rememberLauncherForActivityResult
-        }
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
                 val text = readBackupTextSafely(context, uri)
                 onImportJson(text).getOrThrow()
             }.onSuccess { (entryCount, activityCount) ->
-                banner = SettingsBanner("Restored $entryCount new entries & synced $activityCount activities!")
+                showFeedback("Restored $entryCount new entries & synced $activityCount activities!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                banner = SettingsBanner(friendlyError("Restore failed", err), isError = true)
+                showFeedback(friendlyError("Restore failed", err), isError = true)
             }
         }
     }
@@ -296,7 +302,10 @@ fun SettingsScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+        val uri = result.data?.data ?: run {
+            showFeedback("No save destination selected for CSV export.", isError = true)
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             runCatching {
                 val csv = onExportCsv()
@@ -310,10 +319,10 @@ fun SettingsScreen(
                     }
                 }
             }.onSuccess {
-                banner = SettingsBanner("CSV exported successfully!")
+                showFeedback("CSV exported successfully!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                banner = SettingsBanner(friendlyError("CSV export failed", err), isError = true)
+                showFeedback(friendlyError("CSV export failed", err), isError = true)
             }
         }
     }
@@ -323,7 +332,10 @@ fun SettingsScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
-        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+        val uri = result.data?.data ?: run {
+            showFeedback("No save destination selected for PDF export.", isError = true)
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -332,10 +344,10 @@ fun SettingsScreen(
                     stream.use { out -> onWritePdf(out) }
                 }
             }.onSuccess {
-                banner = SettingsBanner("PDF report exported successfully!")
+                showFeedback("PDF report exported successfully!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                banner = SettingsBanner(friendlyError("PDF export failed", err), isError = true)
+                showFeedback(friendlyError("PDF export failed", err), isError = true)
             }
         }
     }
@@ -627,14 +639,14 @@ fun SettingsScreen(
                         scope.launch {
                             onRestoreLocalBackup()
                                 .onSuccess { (entryCount, activityCount) ->
-                                    banner = SettingsBanner(
+                                    showFeedback(
                                         if (entryCount == 0) "Everything is already up to date!"
                                         else "Restored $entryCount entries & $activityCount activities!"
                                     )
                                 }
                                 .onFailure { err ->
                                     if (err is CancellationException) throw err
-                                    banner = SettingsBanner(friendlyError("Restore failed", err), isError = true)
+                                    showFeedback(friendlyError("Restore failed", err), isError = true)
                                 }
                         }
                     },
@@ -646,12 +658,12 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Restore Backup", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Restore Local Snapshot", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = {
                         onRunBackupNow()
-                        banner = SettingsBanner("Refreshing local backup & queuing Google sync…")
+                        showFeedback("Refreshing local backup & queuing Google sync…")
                     },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -661,17 +673,35 @@ fun SettingsScreen(
                 }
             }
 
+            // Primary: Save to Google Drive via FileProvider + Android Share Sheet
             Button(
                 onClick = {
-                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "application/json"
-                        putExtra(Intent.EXTRA_TITLE, "DailyDiary_backup_${LocalDate.now()}.json")
-                        putExtra(Intent.EXTRA_LOCAL_ONLY, false)
-                        putExtra("android.content.extra.SHOW_ADVANCED", true)
+                    scope.launch {
+                        runCatching {
+                            val json = onExportJson()
+                            val backupFileName = "DailyDiary_Backup_${LocalDate.now()}.json"
+                            val uri = withContext(Dispatchers.IO) {
+                                BackupManager.createShareableBackupUri(context, json)
+                            }
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
+                                putExtra(Intent.EXTRA_TITLE, backupFileName)
+                                clipData = ClipData.newRawUri("DailyDiary Backup", uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = Intent.createChooser(sendIntent, "Save $backupFileName to Google Drive").apply {
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(chooser)
+                        }.onSuccess {
+                            showFeedback("Tap \"Drive\" in the Share Sheet and choose a folder to save.")
+                        }.onFailure { err ->
+                            if (err is CancellationException) throw err
+                            showFeedback(friendlyError("Backup share failed", err), isError = true)
+                        }
                     }
-                    runCatching { createDocumentLauncher.launch(intent) }
-                        .onFailure { banner = SettingsBanner("No file picker found. Try Send to Drive below.", isError = true) }
                 },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = palette.onAccent),
@@ -679,38 +709,17 @@ fun SettingsScreen(
             ) {
                 Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Backup to Google Drive", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Save to Google Drive", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
+            // Secondary: SAF Export File & Restore from Backup
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = {
-                        scope.launch {
-                            runCatching {
-                                val json = onExportJson()
-                                val uri = withContext(Dispatchers.IO) { BackupManager.createShareableBackupUri(context, json) }
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
-                                    putExtra(Intent.EXTRA_TITLE, "DailyDiary_backup_${LocalDate.now()}.json")
-                                    clipData = ClipData.newRawUri("DailyDiary Backup", uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                val driveIntent = Intent(sendIntent).apply { setPackage("com.google.android.apps.docs") }
-                                if (driveIntent.resolveActivity(context.packageManager) != null) {
-                                    context.startActivity(driveIntent)
-                                } else {
-                                    val chooser = Intent.createChooser(sendIntent, "Save DailyDiary JSON to Drive")
-                                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    context.startActivity(chooser)
-                                }
-                            }.onSuccess {
-                                banner = SettingsBanner("Choose My Drive & tap Save to finish uploading.")
-                            }.onFailure { err ->
-                                if (err is CancellationException) throw err
-                                banner = SettingsBanner(friendlyError("Could not open Drive", err), isError = true)
-                            }
+                        runCatching {
+                            createDocumentLauncher.launch("DailyDiary_Backup_${LocalDate.now()}.json")
+                        }.onFailure { err ->
+                            showFeedback(friendlyError("Could not open file picker", err), isError = true)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -718,32 +727,17 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Send to Drive", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export File", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
                     onClick = {
-                        scope.launch {
-                            runCatching {
-                                val json = onExportJson()
-                                val uri = withContext(Dispatchers.IO) { BackupManager.createShareableBackupUri(context, json) }
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
-                                    putExtra(Intent.EXTRA_TITLE, "DailyDiary_backup_${LocalDate.now()}.json")
-                                    clipData = ClipData.newRawUri("DailyDiary Backup", uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                val chooser = Intent.createChooser(shareIntent, "Share DailyDiary Backup (.json)")
-                                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                context.startActivity(chooser)
-                            }.onFailure { err ->
-                                if (err is CancellationException) throw err
-                                banner = SettingsBanner(friendlyError("Share failed", err), isError = true)
-                            }
+                        runCatching {
+                            openDocumentLauncher.launch(arrayOf("application/json", "*/*"))
+                        }.onFailure { err ->
+                            showFeedback(friendlyError("Could not open file picker", err), isError = true)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -751,31 +745,10 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Share JSON", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(Icons.Rounded.Restore, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Restore from Backup", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
-                        putExtra(Intent.EXTRA_LOCAL_ONLY, false)
-                        putExtra("android.content.extra.SHOW_ADVANCED", true)
-                    }
-                    runCatching { openDocumentLauncher.launch(intent) }
-                        .onFailure { banner = SettingsBanner("No file picker found to open backups.", isError = true) }
-                },
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, palette.borderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Rounded.Restore, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Restore from Google Drive", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             // PDF & CSV Export Row
@@ -788,7 +761,7 @@ fun SettingsScreen(
                             putExtra(Intent.EXTRA_TITLE, "DailyDiary_report_${LocalDate.now()}.pdf")
                         }
                         runCatching { exportPdfLauncher.launch(intent) }
-                            .onFailure { banner = SettingsBanner("No file picker found for PDF export.", isError = true) }
+                            .onFailure { err -> showFeedback(friendlyError("No file picker for PDF export", err), isError = true) }
                     },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -808,7 +781,7 @@ fun SettingsScreen(
                             putExtra(Intent.EXTRA_TITLE, "DailyDiary_export_${LocalDate.now()}.csv")
                         }
                         runCatching { exportCsvLauncher.launch(intent) }
-                            .onFailure { banner = SettingsBanner("No file picker found for CSV export.", isError = true) }
+                            .onFailure { err -> showFeedback(friendlyError("No file picker for CSV export", err), isError = true) }
                     },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -966,8 +939,66 @@ fun SettingsScreen(
             }
         }
 
+        // 7. Report a Bug & Feedback
+        GlassCard(shape = RoundedCornerShape(26.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MoodRadCoral.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        tint = Mood.RAD.readableColor(palette.isDark),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Report a Bug", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    Text(
+                        text = "Opens GitHub Issues with your app, Android & device info pre-filled",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val issueUrl = BugReportHelper.buildIssueUrl(
+                        versionName = BuildConfig.VERSION_NAME,
+                        versionCode = BuildConfig.VERSION_CODE.toLong(),
+                        androidVersion = Build.VERSION.RELEASE ?: "Unknown",
+                        manufacturer = Build.MANUFACTURER ?: "",
+                        model = Build.MODEL ?: ""
+                    )
+                    val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl))
+                    runCatching {
+                        context.startActivity(browserIntent)
+                    }.onFailure { err ->
+                        showFeedback(friendlyError("Could not open browser", err), isError = true)
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Report a Bug on GitHub", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
         Text(
-            text = "DailyDiary v1.2.0 · Glass UI · Auto-Backup",
+            text = "DailyDiary v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Glass UI · Auto-Backup",
             style = MaterialTheme.typography.labelMedium,
             color = palette.textMuted,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp)

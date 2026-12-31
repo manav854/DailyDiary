@@ -56,14 +56,24 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Using repository signing keystore secret."
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          SET_COUNT=0
+          [ -n "$KEYSTORE_BASE64" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$KEYSTORE_PASSWORD" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$KEY_ALIAS" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$KEY_PASSWORD" ] && SET_COUNT=$((SET_COUNT + 1))
+
+          if [ "$SET_COUNT" -eq 4 ]; then
+            echo "Using persistent repository signing keystore from GitHub Secrets."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
+            keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
             STORE_PASS="$KEYSTORE_PASSWORD"
             ALIAS="$KEY_ALIAS"
             KEY_PASS="$KEY_PASSWORD"
+          elif [ "$SET_COUNT" -gt 0 ]; then
+            echo "::error::Partial signing configuration detected ($SET_COUNT/4 secrets set). Configure all four GitHub Secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            exit 1
           else
-            echo "No signing secrets found; generating temporary auto-signed release keystore."
+            echo "::warning::No signing secrets configured; generating a temporary release keystore. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD (see README.md) to enable seamless in-place updates."
             STORE_PASS="dailydiary-release"
             ALIAS="dailydiary"
             KEY_PASS="dailydiary-release"

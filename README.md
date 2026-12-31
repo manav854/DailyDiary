@@ -1,36 +1,50 @@
 # DailyDiary
 
-**DailyDiary** (`v1.2.0`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio's complete mood, activity, goals, and analytics toolkit with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, and Khatabook-style Auto Backup + Google Drive SAF sync.
+**DailyDiary** (`v1.2.2`, `applicationId: com.manav.dailydiary`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio's complete mood, activity, goals, and analytics toolkit with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, and Khatabook-style Auto Backup + Google Drive backup/restore.
 
 ## Download
 Install the latest signed `app-release.apk` directly from the [GitHub Releases](../../releases) page.
 
-> **Upgrade note:** Automated GitHub Release builds without configured signing secrets use a fresh temporary keystore. Always export a JSON backup from Settings before uninstalling an older APK to install a newer auto-signed build.
+## What's New in v1.2.2
+- **Locked Application ID (`com.manav.dailydiary`)**: Unified across both `debug` and `release` builds (no `.debug` suffix) with strictly incrementing `versionCode` (`6`) so future signed APKs update in place instead of installing duplicates.
+- **Hardened Consistent Release Signing**: `.github/workflows/release.yml` validates all four GitHub Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) with `keytool` and fails loudly on partial configuration; if no secrets are configured yet, it emits a warning and falls back to a temporary keystore so CI builds stay green.
+- **Report a Bug in Settings**: Opens GitHub Issues directly with your App Version (`versionName` & `versionCode`), Android Version, Device Model, and a `"Steps to reproduce:"` template pre-filled.
+- **Fixed Google Drive Backup & Restore Flow**:
+  - **Save to Google Drive** (primary): Exports all Room tables (entries, moods, activities, goals, reminders) to `cacheDir/shared_backups/DailyDiary_Backup_YYYY-MM-DD.json` via `FileProvider` and opens the Android Share Sheet (`Intent.ACTION_SEND` + `FLAG_GRANT_READ_URI_PERMISSION`) so you can tap **Drive** and save to any folder.
+  - **Export File**: Uses `ActivityResultContracts.CreateDocument("application/json")`.
+  - **Restore from Backup**: Uses `ActivityResultContracts.OpenDocument()` with `["application/json", "*/*"]` so Drive JSON backups are always selectable.
+  - Clear Toast + in-app banner feedback on every success or error (never fails silently).
 
-## What's New in v1.2.0
+## Highlights from v1.2.0
 - **Customizable Moods**: Add, edit, rename, recolor, pick icons for, and archive moods in Settings while keeping existing mood history intact.
-- **Collapsible Grouped Activities (6 groups, 24 defaults)**: Organized into **Health**, **Sleep**, **Social**, **Work**, **Hobbies**, and **Chores** with full add, edit, archive/restore, and delete support.
-- **Rich Entries & Photo Attachments**: Attach up to 4 local photos per entry (EXIF-oriented, compressed JPEG copies saved privately in app storage with thumbnail strip & full-screen viewer) backed up via Android Auto Backup.
-- **Writing Templates**: Quick-select **Cosmic Prompt**, **3-Thing Gratitude**, **Morning Intention**, or **Night Reflection** (with Append/Replace confirmation when a note already has text).
-- **Search & Filter**: Filter Entries by keyword (note, prompt, mood, or activity label), mood chip, activity chip, or calendar date.
-- **Goals & Habit Tracker (new Goals tab)**: Daily or weekly targets linked to any activity with animated circular progress rings, completion streaks, 1-tap quick-log checkboxes, edit, and archive.
-- **Daylio-Level Stats & Insights**:
-  - Full interactive **12 × 31 Year in Pixels** grid + Monthly Heatmap (tap any pixel/day to inspect).
-  - **Activity–Mood Correlation** ("Mood Boosters" vs. "Lower Moods" with stacked positive/neutral/negative bars and delta from average).
-  - **`7D` / `30D` / `Mo` Mood Trend Line Chart** and **Activity Frequency** bars.
-  - **9 Milestone Badges** (First Spark, 7-Day Orbit, Lunar Cycle, Stargazer, Cosmic Chronicler, Supernova Author, Self-Aware, Visual Memory, Habit Builder).
-- **Privacy, Multi-Reminders & Export**:
-  - **Biometric Unlock** (`AndroidX BiometricPrompt`) + salted `PBKDF2WithHmacSHA256` 4-digit PIN lock.
-  - **Multiple customizable daily reminders** (survive reboot & time changes, with automatic migration of legacy single reminders).
-  - **PDF & CSV Export** via SAF alongside existing Google Drive JSON backup, Share, and 1-tap Auto-Backup Restore.
-- **Clean Room Migration (`v2 → v3`)**: Adds `custom_moods`, `goals`, `reminders`, and new entry/activity columns with zero destructive fallback and v3 backward-compatible JSON backup/restore.
+- **Collapsible Grouped Activities (6 groups, 24 defaults)**: **Health**, **Sleep**, **Social**, **Work**, **Hobbies**, and **Chores** with add, edit, archive/restore, and delete.
+- **Rich Entries, Photos & Templates**: Up to 4 local EXIF-oriented compressed photo attachments per entry + 4 writing templates (**Cosmic Prompt**, **3-Thing Gratitude**, **Morning Intention**, **Night Reflection**).
+- **Search & Filter**: Filter Entries by keyword, mood, activity, or date.
+- **Goals & Habit Tracker**: Dedicated **Goals** tab with daily/weekly targets, circular progress rings, streaks, and 1-tap quick-log checkboxes.
+- **Daylio-Level Stats & Insights**: Interactive 12×31 **Year in Pixels** grid, Monthly Heatmap, `7D`/`30D`/`Mo` Mood Trend Chart, **Activity–Mood Correlation**, Activity Frequency bars, and **9 Milestone Badges**.
+- **Privacy, Multi-Reminders & Export**: AndroidX `BiometricPrompt` + salted `PBKDF2WithHmacSHA256` 4-digit PIN lock, multiple daily reminders (surviving reboot), and PDF/CSV export alongside JSON backup.
 
-## Themes & Visual Design
-- **3-Way Theme Switcher** (quick-toggle pill in the Home header + full selector in Settings):
-  - **Warm Cream Minimal**: Soft warm paper `#FBF8F1`, off-white frosted cards, deep espresso text, muted terracotta & sage accents.
-  - **Deep AMOLED Dark**: True black `#000000`, dark frosted glass cards, crisp white text, vibrant glowing accents.
-  - **Material You (Dynamic)**: Android 12+ wallpaper-based `dynamicDarkColorScheme` / `dynamicLightColorScheme` with **System / Dark / Light** brightness modes.
-- **Apple Frosted Glass & Dynamic Mood Aura**: Drifting blurred ambient color orbs shifting with your selected mood, translucent Bento cards with `1dp` light-catching gradient borders, bouncy mood orbs with haptics, and a floating 5-tab glass pill dock (**Today**, **Entries**, **Goals**, **Stats**, **Settings**).
+## Persistent Release Signing Setup (Recommended for In-Place Updates)
+> One-time note: `v1.2.2` switched `applicationId` from `com.cosmic.dailydiary` to `com.manav.dailydiary` so future releases can update in place. Export a JSON backup from any older `com.cosmic.dailydiary` build before switching to `com.manav.dailydiary`.
+
+To ensure every GitHub Release APK can update your installed app without uninstalling:
+
+1. **Generate a persistent keystore locally** (keep this `.jks` file and passwords backed up safely—do **not** commit it to the repo):
+   ```bash
+   keytool -genkeypair -v \
+     -keystore dailydiary-release.jks \
+     -alias dailydiary \
+     -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. **Base64-encode the keystore:**
+   - macOS / Linux: `base64 -w 0 dailydiary-release.jks` (macOS: `base64 -i dailydiary-release.jks | tr -d '\n'`)
+   - Windows (PowerShell): `[Convert]::ToBase64String([IO.File]::ReadAllBytes("dailydiary-release.jks"))`
+3. **Add these 4 repository secrets** in **GitHub → Settings → Secrets and variables → Actions**:
+   - `KEYSTORE_BASE64` — the single-line base64 string from step 2
+   - `KEYSTORE_PASSWORD` — your keystore password
+   - `KEY_ALIAS` — e.g. `dailydiary`
+   - `KEY_PASSWORD` — your key password
+4. **If secrets are not added yet:** `.github/workflows/release.yml` still succeeds by falling back to a temporary auto-signed keystore (with a workflow warning), though Android will require uninstalling/reinstalling between temp-signed releases. Setting all 4 secrets switches builds permanently to consistent in-place signing.
 
 ## Releases
-Pushing a version tag like `v1.2.0` (or triggering *Actions → Release Signed APK*) runs `.github/workflows/release.yml`, builds a signed `app-release.apk`, and publishes a GitHub Release automatically.
+Pushing a version tag like `v1.2.2` (or triggering *Actions → Release Signed APK*) runs `.github/workflows/release.yml`, builds a signed `app-release.apk`, and publishes a GitHub Release automatically.
