@@ -1,5 +1,6 @@
 package com.cosmic.dailydiary
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +44,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.cosmic.dailydiary.data.ExportDateRange
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.UpdateCheckResult
 import com.cosmic.dailydiary.data.UpdateChecker
@@ -61,6 +64,7 @@ import com.cosmic.dailydiary.ui.screens.StatsScreen
 import com.cosmic.dailydiary.ui.screens.TodayScreen
 import com.cosmic.dailydiary.ui.theme.CosmicDiaryTheme
 import com.cosmic.dailydiary.ui.theme.LocalIsDarkTheme
+import com.cosmic.dailydiary.widget.DailyDiaryWidgetContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -77,8 +81,13 @@ private enum class DiaryTab(
 }
 
 class MainActivity : FragmentActivity() {
+    private var openTodayTrigger by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY, false) == true) {
+            openTodayTrigger++
+        }
         enableEdgeToEdge()
         val app = application as DailyDiaryApp
         val prefs = app.preferences
@@ -157,7 +166,11 @@ class MainActivity : FragmentActivity() {
                         onUnlocked = { isUnlocked = true }
                     )
                 } else {
-                    CosmicDiaryRoot(viewModel = vm, preferences = prefs)
+                    CosmicDiaryRoot(
+                        viewModel = vm,
+                        preferences = prefs,
+                        openTodayTrigger = openTodayTrigger
+                    )
                     availableUpdate?.let { info ->
                         UpdateAvailableDialog(
                             info = info,
@@ -168,12 +181,21 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY, false)) {
+            openTodayTrigger++
+        }
+    }
 }
 
 @Composable
 private fun CosmicDiaryRoot(
     viewModel: DiaryViewModel,
-    preferences: PreferencesManager
+    preferences: PreferencesManager,
+    openTodayTrigger: Int = 0
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -201,6 +223,16 @@ private fun CosmicDiaryRoot(
     val today = rememberCurrentDate()
     LaunchedEffect(today) {
         viewModel.refreshCurrentDate(today)
+    }
+
+    LaunchedEffect(openTodayTrigger) {
+        if (openTodayTrigger > 0 && currentRoute != DiaryTab.TODAY.route) {
+            navController.navigate(DiaryTab.TODAY.route) {
+                popUpTo(DiaryTab.TODAY.route) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
     }
 
     val todayKey = today.toString()
@@ -303,6 +335,7 @@ private fun CosmicDiaryRoot(
                 composable(DiaryTab.SETTINGS.route) {
                     SettingsScreen(
                         preferences = preferences,
+                        entries = entries,
                         moods = moods,
                         activities = activities,
                         reminders = reminders,
@@ -316,6 +349,7 @@ private fun CosmicDiaryRoot(
                         onThemeStyleChange = viewModel::setThemeStyle,
                         onThemeModeChange = viewModel::setThemeMode,
                         onBiometricChange = viewModel::setBiometricEnabled,
+                        onRefreshWidget = viewModel::refreshWidget,
                         onSmartReminderEnabledChange = viewModel::setSmartReminderEnabled,
                         onSmartReminderTimeChange = viewModel::setSmartReminderTime,
                         onAutoBackupChange = viewModel::setAutoBackupEnabled,
@@ -336,7 +370,8 @@ private fun CosmicDiaryRoot(
                         onExportJson = { viewModel.exportBackupJson() },
                         onImportJson = { json -> viewModel.importBackupJson(json) },
                         onExportCsv = { viewModel.exportCsv() },
-                        onWritePdf = { stream -> viewModel.writePdfReport(stream) },
+                        onExportMarkdown = { range: ExportDateRange -> viewModel.exportMarkdown(range) },
+                        onWritePdf = { stream, range: ExportDateRange -> viewModel.writePdfReport(stream, range) },
                         bottomContentPadding = bottomContentPadding
                     )
                 }

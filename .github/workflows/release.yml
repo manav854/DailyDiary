@@ -94,6 +94,7 @@ jobs:
           [ -z "$KEYSTORE_PASSWORD" ] && MISSING+=("KEYSTORE_PASSWORD")
           [ -z "$KEY_ALIAS" ] && MISSING+=("KEY_ALIAS")
           [ -z "$KEY_PASSWORD" ] && MISSING+=("KEY_PASSWORD")
+          [ -z "$EXPECTED_CERT_SHA256" ] && MISSING+=("EXPECTED_CERT_SHA256")
 
           extract_cert_sha256() {
             local ks="$1"
@@ -139,25 +140,23 @@ jobs:
               -keypass:env KEY_PASSWORD \
               -file /dev/null
 
-            if [ -n "$EXPECTED_CERT_SHA256" ]; then
-              NORMALIZED_EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
-              if [[ ! "$NORMALIZED_EXPECTED" =~ ^[0-9A-F]{64}$ ]]; then
-                echo "::error::EXPECTED_CERT_SHA256 secret is not a valid 64-character SHA-256 hex fingerprint."
-                exit 1
-              fi
-              if [ "$CERT_SHA256" != "$NORMALIZED_EXPECTED" ]; then
-                echo "::error::Keystore certificate SHA-256 ($CERT_SHA256) does not match EXPECTED_CERT_SHA256 ($NORMALIZED_EXPECTED)."
-                exit 1
-              fi
-              echo "Verified keystore certificate matches EXPECTED_CERT_SHA256."
+            NORMALIZED_EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:lower:]' '[:upper:]')"
+            if [[ ! "$NORMALIZED_EXPECTED" =~ ^[0-9A-F]{64}$ ]]; then
+              echo "::error::EXPECTED_CERT_SHA256 secret is not a valid 64-character SHA-256 hex fingerprint."
+              exit 1
             fi
+            if [ "$CERT_SHA256" != "$NORMALIZED_EXPECTED" ]; then
+              echo "::error::Keystore certificate SHA-256 ($CERT_SHA256) does not match EXPECTED_CERT_SHA256 ($NORMALIZED_EXPECTED)."
+              exit 1
+            fi
+            echo "Verified keystore certificate matches EXPECTED_CERT_SHA256."
 
             echo "signing_mode=persistent" >> "$GITHUB_OUTPUT"
             echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
             echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
             echo "Verified PrivateKeyEntry fingerprint SHA-256: $CERT_SHA256"
 
-          elif [ "${#MISSING[@]}" -lt 4 ]; then
+          elif [ "${#MISSING[@]}" -lt 5 ]; then
             echo "::error::Partial signing configuration detected. Missing secrets: ${MISSING[*]}"
             exit 1
 
@@ -196,7 +195,7 @@ jobs:
             echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
 
           else
-            echo "::error::Release signing secrets are missing (${MISSING[*]}). Refusing to publish a release signed with an untrusted temporary key. Configure all 4 secrets (see README.md), or use workflow_dispatch with allow_ephemeral_signing=true for an artifact-only test build."
+            echo "::error::Release signing secrets are missing (${MISSING[*]}). Refusing to publish a release signed with an untrusted temporary key. Configure all 5 secrets (see README.md), or use workflow_dispatch with allow_ephemeral_signing=true for an artifact-only test build."
             exit 1
           fi
 

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Cosmic Diary</string>
+    <string name="widget_description">Quick mood check-in &amp; shortcut to today\'s entry — private diary text is never shown.</string>
 </resources>

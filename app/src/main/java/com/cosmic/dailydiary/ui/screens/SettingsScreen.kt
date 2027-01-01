@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Unarchive
@@ -71,6 +75,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,6 +92,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -119,6 +126,11 @@ import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
 import com.cosmic.dailydiary.data.BackupManager
 import com.cosmic.dailydiary.data.BugReportHelper
+import com.cosmic.dailydiary.data.DiaryEntry
+import com.cosmic.dailydiary.data.ExportDateRange
+import com.cosmic.dailydiary.data.ExportFormat
+import com.cosmic.dailydiary.data.ExportManager
+import com.cosmic.dailydiary.data.ExportRangeHelper
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
@@ -149,10 +161,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.OutputStream
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val MAX_RESTORE_BYTES = 10 * 1024 * 1024L
@@ -168,10 +185,17 @@ private data class BackupErrorInfo(
     val detail: String
 )
 
+private enum class ExportRangeKind(val label: String) {
+    ALL("All"),
+    MONTH("Month"),
+    CUSTOM("Custom")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     preferences: PreferencesManager,
+    entries: List<DiaryEntry> = emptyList(),
     moods: List<MoodEntity>,
     activities: List<ActivityEntity>,
     reminders: List<ReminderEntity>,
@@ -185,6 +209,7 @@ fun SettingsScreen(
     onThemeStyleChange: (AppThemeStyle) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onBiometricChange: (Boolean) -> Unit,
+    onRefreshWidget: () -> Unit = {},
     onSmartReminderEnabledChange: (Boolean) -> Unit = {},
     onSmartReminderTimeChange: (Int, Int) -> Unit = { _, _ -> },
     onAutoBackupChange: (Boolean) -> Unit,
@@ -205,7 +230,8 @@ fun SettingsScreen(
     onExportJson: suspend () -> String,
     onImportJson: suspend (String) -> Result<Pair<Int, Int>>,
     onExportCsv: suspend () -> String,
-    onWritePdf: suspend (OutputStream) -> Unit,
+    onExportMarkdown: suspend (ExportDateRange) -> String = { "" },
+    onWritePdf: suspend (OutputStream, ExportDateRange) -> Unit,
     bottomContentPadding: Dp = 116.dp,
     modifier: Modifier = Modifier
 ) {
@@ -227,6 +253,9 @@ fun SettingsScreen(
     var pendingEnableSmartReminder by remember { mutableStateOf(false) }
     var showNotifPermissionHint by remember { mutableStateOf(false) }
     var showSmartTimePicker by remember { mutableStateOf(false) }
+
+    var showExportEntriesDialog by remember { mutableStateOf(false) }
+    var pendingExportRange by remember { mutableStateOf<ExportDateRange>(ExportDateRange.All) }
 
     var pinEnabled by remember { mutableStateOf(preferences.pinEnabled && preferences.hasPin()) }
     var showSetPinDialog by remember { mutableStateOf(false) }
@@ -377,20 +406,48 @@ fun SettingsScreen(
         }
     }
 
+    // SAF Markdown Export (ActivityResultContracts.CreateDocument)
+    val exportMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val selectedRange = pendingExportRange
+        scope.launch {
+            runCatching {
+                val md = onExportMarkdown(selectedRange)
+                withContext(Dispatchers.IO) {
+                    val stream = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                        ?: context.contentResolver.openOutputStream(uri)
+                        ?: throw IOException("Unable to open destination file")
+                    stream.use { out ->
+                        out.write(md.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    }
+                }
+            }.onSuccess {
+                showFeedback("Markdown journal exported (${ExportRangeHelper.describe(selectedRange)})!")
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                showDetailedError("Markdown Export Failed", "Could not export Markdown file", err)
+            }
+        }
+    }
+
     // SAF PDF Export (ActivityResultContracts.CreateDocument)
     val exportPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val selectedRange = pendingExportRange
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openOutputStream(uri)
                         ?: throw IOException("Unable to open destination file")
-                    stream.use { out -> onWritePdf(out) }
+                    stream.use { out -> onWritePdf(out, selectedRange) }
                 }
             }.onSuccess {
-                showFeedback("PDF report exported successfully!")
+                showFeedback("PDF journal exported (${ExportRangeHelper.describe(selectedRange)})!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 showDetailedError("PDF Export Failed", "Could not export PDF report", err)
@@ -570,6 +627,7 @@ fun SettingsScreen(
                         } else {
                             preferences.clearPin()
                             pinEnabled = false
+                            onRefreshWidget()
                             banner = SettingsBanner("PIN lock disabled")
                         }
                     },
@@ -948,21 +1006,18 @@ fun SettingsScreen(
                 }
             }
 
-            // PDF & CSV Export Row
+            // Export Entries (PDF / Markdown by range) & CSV Export Row
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
-                    onClick = {
-                        runCatching { exportPdfLauncher.launch("DailyDiary_report_${LocalDate.now()}.pdf") }
-                            .onFailure { err -> showDetailedError("PDF Export Failed", "Could not open file picker", err) }
-                    },
+                    onClick = { showExportEntriesDialog = true },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    border = BorderStroke(1.dp, palette.borderSubtle),
-                    modifier = Modifier.weight(1f)
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                    modifier = Modifier.weight(1.25f)
                 ) {
-                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MoodAwfulCrimson, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Export PDF", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Export Entries", color = palette.textPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
@@ -973,7 +1028,7 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     border = BorderStroke(1.dp, palette.borderSubtle),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.9f)
                 ) {
                     Icon(Icons.Rounded.Description, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(5.dp))
@@ -1349,6 +1404,65 @@ fun SettingsScreen(
         )
     }
 
+    if (showExportEntriesDialog) {
+        ExportEntriesDialog(
+            entries = entries,
+            onDismiss = { showExportEntriesDialog = false },
+            onSaveFile = { format, range ->
+                showExportEntriesDialog = false
+                pendingExportRange = range
+                val fileName = ExportRangeHelper.suggestedFilename(range, format)
+                runCatching {
+                    when (format) {
+                        ExportFormat.PDF -> exportPdfLauncher.launch(fileName)
+                        ExportFormat.MARKDOWN -> exportMarkdownLauncher.launch(fileName)
+                    }
+                }.onFailure { err ->
+                    showDetailedError("Export Failed", "Could not open file picker", err)
+                }
+            },
+            onShareFile = { format, range ->
+                showExportEntriesDialog = false
+                val fileName = ExportRangeHelper.suggestedFilename(range, format)
+                val rangeLabel = ExportRangeHelper.describe(range)
+                scope.launch {
+                    runCatching {
+                        val bytes = when (format) {
+                            ExportFormat.PDF -> {
+                                val buffer = ByteArrayOutputStream()
+                                onWritePdf(buffer, range)
+                                buffer.toByteArray()
+                            }
+                            ExportFormat.MARKDOWN -> {
+                                onExportMarkdown(range).toByteArray(Charsets.UTF_8)
+                            }
+                        }
+                        val uri = withContext(Dispatchers.IO) {
+                            ExportManager.createShareableExportUri(context, fileName, bytes)
+                        }
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = format.mimeType
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "DailyDiary ${format.label} ($rangeLabel)")
+                            putExtra(Intent.EXTRA_TITLE, fileName)
+                            clipData = ClipData.newRawUri(fileName, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val chooser = Intent.createChooser(sendIntent, "Share $fileName").apply {
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(chooser)
+                    }.onSuccess {
+                        showFeedback("Sharing ${format.label} ($rangeLabel)…")
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        showDetailedError("Share Export Failed", "Could not share ${format.label}", err)
+                    }
+                }
+            }
+        )
+    }
+
     if (showSetPinDialog) {
         SetPinDialog(
             onDismiss = { showSetPinDialog = false },
@@ -1356,6 +1470,7 @@ fun SettingsScreen(
                 preferences.setPin(newPin)
                 pinEnabled = true
                 showSetPinDialog = false
+                onRefreshWidget()
                 banner = SettingsBanner("4-digit PIN lock enabled!")
             }
         )
@@ -1776,6 +1891,322 @@ private fun SmartReminderTimePickerDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExportEntriesDialog(
+    entries: List<DiaryEntry>,
+    onDismiss: () -> Unit,
+    onSaveFile: (ExportFormat, ExportDateRange) -> Unit,
+    onShareFile: (ExportFormat, ExportDateRange) -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
+
+    var format by remember { mutableStateOf(ExportFormat.PDF) }
+    var rangeKind by remember { mutableStateOf(ExportRangeKind.MONTH) }
+    var selectedMonth by remember { mutableStateOf(YearMonth.now()) }
+    var customStart by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1)) }
+    var customEnd by remember { mutableStateOf(LocalDate.now()) }
+    var pickingStartDate by remember { mutableStateOf(false) }
+    var pickingEndDate by remember { mutableStateOf(false) }
+
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()) }
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()) }
+
+    val activeRange = when (rangeKind) {
+        ExportRangeKind.ALL -> ExportDateRange.All
+        ExportRangeKind.MONTH -> ExportDateRange.Month(selectedMonth)
+        ExportRangeKind.CUSTOM -> ExportDateRange.Custom(customStart, customEnd)
+    }
+    val rangeValid = ExportRangeHelper.isValid(activeRange)
+    val matchedCount = remember(entries, activeRange) {
+        ExportRangeHelper.filterEntries(entries, activeRange).size
+    }
+    val canExport = rangeValid && matchedCount > 0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FileDownload,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text("Export Entries", style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("FORMAT", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.glassChipFill)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ExportFormat.entries.forEach { option ->
+                        val selected = format == option
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) accent else Color.Transparent)
+                                .clickable { format = option }
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (option == ExportFormat.PDF) Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = if (selected) palette.onAccent else palette.textSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (option == ExportFormat.PDF) "PDF" else "Markdown",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) palette.onAccent else palette.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text("DATE RANGE", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.glassChipFill)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ExportRangeKind.entries.forEach { kind ->
+                        val selected = rangeKind == kind
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) accent else Color.Transparent)
+                                .clickable { rangeKind = kind }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = kind.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) palette.onAccent else palette.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                when (rangeKind) {
+                    ExportRangeKind.ALL -> {
+                        Text(
+                            text = "Includes all saved entries across your entire journal.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                    }
+                    ExportRangeKind.MONTH -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceElevated)
+                                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(onClick = { selectedMonth = selectedMonth.minusMonths(1) }) {
+                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous month", tint = accent)
+                            }
+                            Text(
+                                text = selectedMonth.format(monthFormatter),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(onClick = { selectedMonth = selectedMonth.plusMonths(1) }) {
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = "Next month", tint = accent)
+                            }
+                        }
+                    }
+                    ExportRangeKind.CUSTOM -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                    .clickable { pickingStartDate = true }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text("FROM", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                                Text(
+                                    text = customStart.format(dateFormatter),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+                                    .clickable { pickingEndDate = true }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text("TO", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                                Text(
+                                    text = customEnd.format(dateFormatter),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val summaryColor = when {
+                    !rangeValid -> Mood.AWFUL.readableColor(palette.isDark)
+                    matchedCount == 0 -> palette.textMuted
+                    else -> palette.statusGreen
+                }
+                Text(
+                    text = when {
+                        !rangeValid -> "Start date must be on or before end date."
+                        matchedCount == 0 -> "No entries match ${ExportRangeHelper.describe(activeRange)}."
+                        matchedCount == 1 -> "1 entry ready to export (${format.extension.uppercase(Locale.ROOT)})."
+                        else -> "$matchedCount entries ready to export (${format.extension.uppercase(Locale.ROOT)})."
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = summaryColor,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onShareFile(format, activeRange) },
+                        enabled = canExport,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Share", maxLines = 1)
+                    }
+                    Button(
+                        onClick = { onSaveFile(format, activeRange) },
+                        enabled = canExport,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = palette.onAccent,
+                            disabledContainerColor = palette.glassChipFill,
+                            disabledContentColor = palette.textMuted
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Save File", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = palette.textSecondary)
+            }
+        }
+    )
+
+    if (pickingStartDate) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = customStart.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickingStartDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.selectedDateMillis?.let { ms ->
+                            customStart = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                        }
+                        pickingStartDate = false
+                    }
+                ) { Text("OK", color = accent, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingStartDate = false }) { Text("Cancel", color = palette.textSecondary) }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (pickingEndDate) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = customEnd.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickingEndDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.selectedDateMillis?.let { ms ->
+                            customEnd = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+                        }
+                        pickingEndDate = false
+                    }
+                ) { Text("OK", color = accent, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickingEndDate = false }) { Text("Cancel", color = palette.textSecondary) }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
 }
 
 private fun formatTime(hour24: Int, minute: Int): String {

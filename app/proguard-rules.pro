@@ -24,3 +24,8 @@
 
 # Keep WorkManager worker instantiated via reflection
 -keep class com.cosmic.dailydiary.notifications.SmartReminderWorker { *; }
+
+# Keep Jetpack Glance widget components instantiated via reflection
+-keep class com.cosmic.dailydiary.widget.DailyDiaryWidgetReceiver { *; }
+-keep class com.cosmic.dailydiary.widget.DailyDiaryWidget { *; }
+-keep class com.cosmic.dailydiary.widget.QuickMoodLogAction { *; }

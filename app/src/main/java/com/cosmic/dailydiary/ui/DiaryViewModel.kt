@@ -15,7 +15,9 @@ import com.cosmic.dailydiary.data.DefaultMoods
 import com.cosmic.dailydiary.data.DiaryDao
 import com.cosmic.dailydiary.data.DiaryDatabase
 import com.cosmic.dailydiary.data.DiaryEntry
+import com.cosmic.dailydiary.data.ExportDateRange
 import com.cosmic.dailydiary.data.ExportManager
+import com.cosmic.dailydiary.data.ExportRangeHelper
 import com.cosmic.dailydiary.data.GoalEntity
 import com.cosmic.dailydiary.data.GoalPeriod
 import com.cosmic.dailydiary.data.Mood
@@ -30,6 +32,7 @@ import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.data.WritingTemplate
 import com.cosmic.dailydiary.notifications.ReminderScheduler
 import com.cosmic.dailydiary.notifications.SmartReminderScheduler
+import com.cosmic.dailydiary.widget.DailyDiaryWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -344,6 +347,7 @@ class DiaryViewModel(
     fun setThemeStyle(style: AppThemeStyle) {
         preferences.themeStyle = style
         _themeStyle.value = style
+        refreshWidget()
     }
 
     fun cycleThemeStyle() {
@@ -358,6 +362,13 @@ class DiaryViewModel(
     fun setBiometricEnabled(enabled: Boolean) {
         preferences.biometricEnabled = enabled
         _biometricEnabled.value = enabled
+        refreshWidget()
+    }
+
+    fun refreshWidget() {
+        viewModelScope.launch {
+            DailyDiaryWidgetUpdater.updateAll(appContext)
+        }
     }
 
     fun setSmartReminderEnabled(enabled: Boolean) {
@@ -661,6 +672,7 @@ class DiaryViewModel(
                         current.copy(savedBannerMessage = savedMessage)
                     }
                 }
+                refreshWidget()
             } finally {
                 savingInProgress.set(false)
             }
@@ -707,6 +719,7 @@ class DiaryViewModel(
                 }
             }
             triggerSilentAutoBackup()
+            refreshWidget()
         }
     }
 
@@ -909,6 +922,7 @@ class DiaryViewModel(
                 )
             }
             triggerSilentAutoBackup()
+            refreshWidget()
         }
     }
 
@@ -1006,20 +1020,45 @@ class DiaryViewModel(
         }
     }
 
-    suspend fun writePdfReport(outputStream: OutputStream) {
+    suspend fun exportMarkdown(range: ExportDateRange = ExportDateRange.All): String {
         val allEntries = dao.getAllEntriesOnce()
+        val filtered = ExportRangeHelper.filterEntries(allEntries, range)
         val allActivities = dao.getAllActivitiesOnce()
         val allMoods = dao.getAllMoodsOnce()
-        val computed = computeStats(allEntries, allActivities, _currentDate.value)
+        val computed = computeStats(filtered, allActivities, _currentDate.value)
+        val rangeLabel = ExportRangeHelper.describe(range)
+        return withContext(Dispatchers.Default) {
+            ExportManager.exportToMarkdown(
+                entries = filtered,
+                activities = allActivities,
+                moods = allMoods,
+                rangeLabel = rangeLabel,
+                currentStreak = computed.currentStreak,
+                longestStreak = computed.longestStreak,
+                averageMood = computed.averageMood,
+                exportedDate = _currentDate.value
+            )
+        }
+    }
+
+    suspend fun writePdfReport(outputStream: OutputStream, range: ExportDateRange = ExportDateRange.All) {
+        val allEntries = dao.getAllEntriesOnce()
+        val filtered = ExportRangeHelper.filterEntries(allEntries, range)
+        val allActivities = dao.getAllActivitiesOnce()
+        val allMoods = dao.getAllMoodsOnce()
+        val computed = computeStats(filtered, allActivities, _currentDate.value)
+        val rangeLabel = ExportRangeHelper.describe(range)
         withContext(Dispatchers.IO) {
             ExportManager.writePdfReport(
                 outputStream = outputStream,
-                entries = allEntries,
+                entries = filtered,
                 activities = allActivities,
                 moods = allMoods,
                 currentStreak = computed.currentStreak,
                 longestStreak = computed.longestStreak,
-                averageMood = computed.averageMood
+                averageMood = computed.averageMood,
+                rangeLabel = rangeLabel,
+                exportedDate = _currentDate.value
             )
         }
     }
@@ -1096,6 +1135,7 @@ class DiaryViewModel(
         if (preferences.autoBackupEnabled) {
             performAutoBackupInternal()
         }
+        refreshWidget()
         insertedEntryCount to payload.activities.size
     }.onFailure { error ->
         if (error is CancellationException) throw error
