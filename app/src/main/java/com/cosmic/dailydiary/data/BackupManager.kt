@@ -6,12 +6,20 @@ import androidx.annotation.Keep
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 @Keep
 data class BackupPayload(
@@ -23,8 +31,16 @@ data class BackupPayload(
     val reminders: List<ReminderEntity> = emptyList()
 )
 
+@Keep
+data class BackupRestoreBundle(
+    val payload: BackupPayload,
+    val newlyCreatedMediaFiles: List<File> = emptyList(),
+    val restoredPhotoCount: Int = 0,
+    val restoredAudioCount: Int = 0
+)
+
 object BackupManager {
-    private const val BACKUP_VERSION = 4
+    private const val BACKUP_VERSION = 5
     private const val AUTO_BACKUP_DIR = "backups"
     private const val SHARED_BACKUP_DIR = "shared_backups"
     private const val AUTO_BACKUP_FILENAME = "dailydiary_auto_backup.json"
@@ -32,6 +48,13 @@ object BackupManager {
     private const val BAK_SUFFIX = ".bak"
     private const val SHARED_FILE_RETENTION_MS = 86_400_000L
     private const val MAX_BACKUP_JSON_CHARS = 50_000_000
+    private const val MAX_MEDIA_FILE_BYTES = 50_000_000L
+    private const val MAX_ZIP_TOTAL_BYTES = 250_000_000L
+    private const val MAX_ZIP_ENTRIES = 5_000
+    private const val ZIP_JSON_ENTRY = "backup.json"
+    private const val ZIP_PHOTOS_PREFIX = "media/photos/"
+    private const val ZIP_AUDIO_PREFIX = "media/audio/"
+    private const val IO_BUFFER_BYTES = 16 * 1024
 
     private val fileLock = Any()
 
@@ -41,6 +64,49 @@ object BackupManager {
             val dir = ensureDir(File(appContext.cacheDir, SHARED_BACKUP_DIR))
             val target = File(dir, "DailyDiary_Backup_${LocalDate.now()}.json")
             writeAtomically(target, json)
+            cleanupStaleSharedFiles(dir, keepName = target.name)
+            target
+        }
+        return FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            file
+        )
+    }
+
+    fun createShareableBackupZipUri(
+        context: Context,
+        entries: List<DiaryEntry>,
+        activities: List<ActivityEntity>,
+        moods: List<MoodEntity> = emptyList(),
+        goals: List<GoalEntity> = emptyList(),
+        reminders: List<ReminderEntity> = emptyList(),
+        exportedAt: Long = System.currentTimeMillis()
+    ): Uri {
+        val appContext = context.applicationContext
+        val file = synchronized(fileLock) {
+            val dir = ensureDir(File(appContext.cacheDir, SHARED_BACKUP_DIR))
+            val target = File(dir, "DailyDiary_Backup_${LocalDate.now()}.zip")
+            val tmp = File(dir, "${target.name}$TEMP_SUFFIX")
+            try {
+                FileOutputStream(tmp).use { fos ->
+                    writeBackupZip(
+                        context = appContext,
+                        entries = entries,
+                        activities = activities,
+                        moods = moods,
+                        goals = goals,
+                        reminders = reminders,
+                        exportedAt = exportedAt,
+                        outputStream = fos
+                    )
+                    fos.flush()
+                    fos.fd.sync()
+                }
+                moveTempIntoPlace(tmp, target, File(dir, "${target.name}$BAK_SUFFIX"))
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
             cleanupStaleSharedFiles(dir, keepName = target.name)
             target
         }
@@ -207,6 +273,8 @@ object BackupManager {
             obj.put("customMoodKey", entry.customMoodKey)
             obj.put("templateId", entry.templateId)
             obj.put("tagsCsv", entry.tagsCsv)
+            obj.put("audioMemoPath", entry.audioMemoPath)
+            obj.put("audioDurationMs", entry.audioDurationMs)
             entriesArray.put(obj)
         }
         root.put("entries", entriesArray)
@@ -347,12 +415,13 @@ object BackupManager {
                 val normalizedTags = TagUtils.formatTagsCsv(
                     TagUtils.parseTagsCsv(obj.optStringListCsv("tagsCsv", "tags"))
                 )
-                val normalizedPhotos = obj.optStringListCsv("photoPathsCsv", "photoPaths")
-                    .split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.contains("/") && !it.contains("\\") && !it.contains("..") }
-                    .distinct()
-                    .joinToString(",")
+                val normalizedPhotos = MediaFileUtils.formatCsvFileNames(
+                    obj.optStringListCsv("photoPathsCsv", "photoPaths").split(",")
+                )
+                val normalizedAudioPath = MediaFileUtils.sanitizeFileName(
+                    obj.optSafeString("audioMemoPath", "")
+                ) ?: ""
+                val safeAudioDurationMs = obj.optSafeLong("audioDurationMs", 0L).coerceAtLeast(0L)
                 val noteText = when {
                     obj.has("note") && !obj.isNull("note") -> obj.optSafeString("note", "")
                     obj.has("text") && !obj.isNull("text") -> obj.optSafeString("text", "")
@@ -372,7 +441,9 @@ object BackupManager {
                         photoPathsCsv = normalizedPhotos,
                         customMoodKey = obj.optSafeString("customMoodKey", "").trim(),
                         templateId = obj.optSafeString("templateId", "").trim(),
-                        tagsCsv = normalizedTags
+                        tagsCsv = normalizedTags,
+                        audioMemoPath = normalizedAudioPath,
+                        audioDurationMs = if (normalizedAudioPath.isEmpty()) 0L else safeAudioDurationMs
                     )
                 )
             }
@@ -406,6 +477,323 @@ object BackupManager {
         }
     }
 
+    fun writeBackupZip(
+        context: Context,
+        entries: List<DiaryEntry>,
+        activities: List<ActivityEntity>,
+        outputStream: OutputStream,
+        moods: List<MoodEntity> = emptyList(),
+        goals: List<GoalEntity> = emptyList(),
+        reminders: List<ReminderEntity> = emptyList(),
+        exportedAt: Long = System.currentTimeMillis()
+    ) {
+        val json = exportToJson(
+            entries = entries,
+            activities = activities,
+            exportedAt = exportedAt,
+            moods = moods,
+            goals = goals,
+            reminders = reminders
+        )
+        val referencedPhotos = entries.flatMap { it.photoPaths }.toSet()
+        val referencedAudio = entries.mapNotNull { it.audioFileName }.toSet()
+        writeBackupZip(
+            json = json,
+            photoSearchDirs = PhotoStorageManager.getAllPhotoSearchDirs(context),
+            audioDir = AudioMemoManager.getAudioDir(context),
+            referencedPhotos = referencedPhotos,
+            referencedAudio = referencedAudio,
+            outputStream = outputStream
+        )
+    }
+
+    internal fun writeBackupZip(
+        json: String,
+        photoSearchDirs: List<File>,
+        audioDir: File,
+        referencedPhotos: Set<String>,
+        referencedAudio: Set<String>,
+        outputStream: OutputStream
+    ) {
+        ZipOutputStream(outputStream).use { zos ->
+            val jsonBytes = json.toByteArray(Charsets.UTF_8)
+            zos.putNextEntry(ZipEntry(ZIP_JSON_ENTRY))
+            zos.write(jsonBytes)
+            zos.closeEntry()
+
+            referencedPhotos.sorted().forEach { rawName ->
+                val safeName = MediaFileUtils.sanitizeFileName(rawName) ?: return@forEach
+                val file = MediaFileUtils.resolveExistingFile(photoSearchDirs, safeName) ?: return@forEach
+                writeFileToZip(zos, "$ZIP_PHOTOS_PREFIX$safeName", file)
+            }
+
+            referencedAudio.sorted().forEach { rawName ->
+                val safeName = MediaFileUtils.sanitizeFileName(rawName) ?: return@forEach
+                val file = MediaFileUtils.resolveExistingFile(listOf(audioDir), safeName) ?: return@forEach
+                writeFileToZip(zos, "$ZIP_AUDIO_PREFIX$safeName", file)
+            }
+            zos.finish()
+        }
+    }
+
+    private fun writeFileToZip(zos: ZipOutputStream, entryName: String, file: File) {
+        zos.putNextEntry(ZipEntry(entryName))
+        file.inputStream().use { input ->
+            input.copyTo(zos, bufferSize = IO_BUFFER_BYTES)
+        }
+        zos.closeEntry()
+    }
+
+    /**
+     * Reads either a v1.5+ `.zip` backup (JSON + `media/photos/` + `media/audio/`) or a legacy
+     * v1.1–v1.4 plain `.json` backup by inspecting the stream's magic bytes.
+     */
+    fun importBackupFromStream(
+        context: Context,
+        inputStream: InputStream
+    ): BackupRestoreBundle = importBackupFromStream(
+        inputStream = inputStream,
+        targetPhotosDir = PhotoStorageManager.getPhotosDir(context),
+        targetAudioDir = AudioMemoManager.getAudioDir(context),
+        stagingParentDir = context.applicationContext.cacheDir
+    )
+
+    internal fun importBackupFromStream(
+        inputStream: InputStream,
+        targetPhotosDir: File,
+        targetAudioDir: File,
+        stagingParentDir: File = targetPhotosDir.parentFile ?: targetPhotosDir
+    ): BackupRestoreBundle {
+        val buffered = BufferedInputStream(inputStream, IO_BUFFER_BYTES)
+        if (hasZipMagicBytes(buffered)) {
+            return importBackupZip(buffered, targetPhotosDir, targetAudioDir, stagingParentDir)
+        }
+        val json = readBoundedUtf8(buffered, MAX_BACKUP_JSON_CHARS)
+        val payload = importFromJson(json)
+        return BackupRestoreBundle(payload = payload)
+    }
+
+    internal fun importBackupZip(
+        inputStream: InputStream,
+        targetPhotosDir: File,
+        targetAudioDir: File,
+        stagingParentDir: File = targetPhotosDir.parentFile ?: targetPhotosDir
+    ): BackupRestoreBundle {
+        ensureDir(stagingParentDir)
+        val stagingRoot = File(stagingParentDir, "restore_stage_${UUID.randomUUID().toString().take(8)}")
+        val stagedPhotosDir = File(stagingRoot, "photos")
+        val stagedAudioDir = File(stagingRoot, "audio")
+        ensureDir(stagedPhotosDir)
+        ensureDir(stagedAudioDir)
+
+        val newlyCreatedFiles = mutableListOf<File>()
+        try {
+            var primaryJson: String? = null
+            var fallbackJson: String? = null
+            var totalBytes = 0L
+            var entryCount = 0
+            val stagedPhotos = LinkedHashMap<String, File>()
+            val stagedAudio = LinkedHashMap<String, File>()
+
+            ZipInputStream(inputStream).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    entryCount++
+                    if (entryCount > MAX_ZIP_ENTRIES) {
+                        throw IllegalArgumentException("Backup archive contains too many entries")
+                    }
+                    val entryName = entry.name
+                    if (entryName.isBlank() ||
+                        entryName.startsWith("/") ||
+                        entryName.contains("\\") ||
+                        entryName.contains("\u0000") ||
+                        entryName.split("/").any { it == ".." }
+                    ) {
+                        throw IllegalArgumentException("Invalid path in backup archive: $entryName")
+                    }
+                    if (entry.isDirectory) {
+                        zis.closeEntry()
+                        continue
+                    }
+
+                    when {
+                        entryName == ZIP_JSON_ENTRY -> {
+                            val jsonBytes = readEntryBytesBounded(zis, MAX_BACKUP_JSON_CHARS.toLong())
+                            totalBytes += jsonBytes.size
+                            if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+                                throw IllegalArgumentException("Backup archive exceeds maximum safe size")
+                            }
+                            primaryJson = jsonBytes.toString(Charsets.UTF_8)
+                        }
+
+                        !entryName.contains("/") && entryName.endsWith(".json", ignoreCase = true) -> {
+                            val jsonBytes = readEntryBytesBounded(zis, MAX_BACKUP_JSON_CHARS.toLong())
+                            totalBytes += jsonBytes.size
+                            if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+                                throw IllegalArgumentException("Backup archive exceeds maximum safe size")
+                            }
+                            if (fallbackJson == null) {
+                                fallbackJson = jsonBytes.toString(Charsets.UTF_8)
+                            }
+                        }
+
+                        entryName.startsWith(ZIP_PHOTOS_PREFIX) -> {
+                            val rel = entryName.removePrefix(ZIP_PHOTOS_PREFIX)
+                            val safeName = MediaFileUtils.sanitizeFileName(rel)
+                                ?: throw IllegalArgumentException("Invalid photo filename in backup archive: $entryName")
+                            val dest = File(stagedPhotosDir, safeName)
+                            val written = copyEntryBounded(zis, dest, MAX_MEDIA_FILE_BYTES)
+                            totalBytes += written
+                            if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+                                throw IllegalArgumentException("Backup archive exceeds maximum safe size")
+                            }
+                            if (written > 0L) {
+                                stagedPhotos[safeName] = dest
+                            }
+                        }
+
+                        entryName.startsWith(ZIP_AUDIO_PREFIX) -> {
+                            val rel = entryName.removePrefix(ZIP_AUDIO_PREFIX)
+                            val safeName = MediaFileUtils.sanitizeFileName(rel)
+                                ?: throw IllegalArgumentException("Invalid audio filename in backup archive: $entryName")
+                            val dest = File(stagedAudioDir, safeName)
+                            val written = copyEntryBounded(zis, dest, MAX_MEDIA_FILE_BYTES)
+                            totalBytes += written
+                            if (totalBytes > MAX_ZIP_TOTAL_BYTES) {
+                                throw IllegalArgumentException("Backup archive exceeds maximum safe size")
+                            }
+                            if (written > 0L) {
+                                stagedAudio[safeName] = dest
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                }
+            }
+
+            val json = primaryJson ?: fallbackJson
+                ?: throw IllegalArgumentException("Backup ZIP archive is missing $ZIP_JSON_ENTRY")
+            val payload = importFromJson(json)
+
+            // Only move media files actually referenced by entries in the validated payload
+            val referencedPhotos = payload.entries.flatMap { it.photoPaths }.toSet()
+            val referencedAudio = payload.entries.mapNotNull { it.audioFileName }.toSet()
+
+            ensureDir(targetPhotosDir)
+            ensureDir(targetAudioDir)
+
+            var restoredPhotos = 0
+            stagedPhotos.forEach { (fileName, stagedFile) ->
+                if (fileName !in referencedPhotos) return@forEach
+                val target = File(targetPhotosDir, fileName)
+                val existedBefore = target.isFile && target.length() > 0L
+                if (!existedBefore) {
+                    moveOrCopyAtomically(stagedFile, target)
+                    newlyCreatedFiles.add(target)
+                    restoredPhotos++
+                }
+            }
+
+            var restoredAudio = 0
+            stagedAudio.forEach { (fileName, stagedFile) ->
+                if (fileName !in referencedAudio) return@forEach
+                val target = File(targetAudioDir, fileName)
+                val existedBefore = target.isFile && target.length() > 0L
+                if (!existedBefore) {
+                    moveOrCopyAtomically(stagedFile, target)
+                    newlyCreatedFiles.add(target)
+                    restoredAudio++
+                }
+            }
+
+            return BackupRestoreBundle(
+                payload = payload,
+                newlyCreatedMediaFiles = newlyCreatedFiles,
+                restoredPhotoCount = restoredPhotos,
+                restoredAudioCount = restoredAudio
+            )
+        } catch (e: Exception) {
+            newlyCreatedFiles.forEach { runCatching { if (it.exists()) it.delete() } }
+            throw e
+        } finally {
+            runCatching { stagingRoot.deleteRecursively() }
+        }
+    }
+
+    private fun hasZipMagicBytes(buffered: BufferedInputStream): Boolean {
+        buffered.mark(4)
+        val header = ByteArray(4)
+        var read = 0
+        while (read < 4) {
+            val n = buffered.read(header, read, 4 - read)
+            if (n <= 0) break
+            read += n
+        }
+        buffered.reset()
+        if (read < 4) return false
+        return header[0] == 0x50.toByte() &&
+            header[1] == 0x4B.toByte() &&
+            (
+                (header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) ||
+                    (header[2] == 0x05.toByte() && header[3] == 0x06.toByte()) ||
+                    (header[2] == 0x07.toByte() && header[3] == 0x08.toByte())
+                )
+    }
+
+    private fun readBoundedUtf8(input: InputStream, maxChars: Int): String {
+        val bytes = readEntryBytesBounded(input, maxChars.toLong() * 4L)
+        val text = bytes.toString(Charsets.UTF_8)
+        if (text.length > maxChars) {
+            throw IllegalArgumentException("Backup file is too large")
+        }
+        return text
+    }
+
+    private fun readEntryBytesBounded(input: InputStream, maxBytes: Long): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(IO_BUFFER_BYTES)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException("Backup entry exceeds maximum allowed size")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun copyEntryBounded(input: InputStream, dest: File, maxBytes: Long): Long {
+        var total = 0L
+        FileOutputStream(dest).use { out ->
+            val buffer = ByteArray(IO_BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("Media file inside backup exceeds maximum allowed size")
+                }
+                out.write(buffer, 0, read)
+            }
+            out.flush()
+        }
+        return total
+    }
+
+    private fun moveOrCopyAtomically(source: File, target: File) {
+        if (source.renameTo(target)) return
+        val tmp = File(target.parentFile, "${target.name}$TEMP_SUFFIX")
+        try {
+            source.copyTo(tmp, overwrite = true)
+            moveTempIntoPlace(tmp, target, File(target.parentFile, "${target.name}$BAK_SUFFIX"))
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
     private fun ensureDir(dir: File): File {
         if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
             throw IOException("Failed to create backup directory: ${dir.path}")
@@ -425,22 +813,7 @@ object BackupManager {
                 fos.flush()
                 fos.fd.sync()
             }
-            if (!tmp.renameTo(target)) {
-                val hadTarget = target.exists()
-                if (hadTarget) {
-                    if (bak.exists()) bak.delete()
-                    if (!target.renameTo(bak)) {
-                        throw IOException("Failed to rotate existing backup file")
-                    }
-                }
-                if (!tmp.renameTo(target)) {
-                    if (hadTarget && bak.exists()) {
-                        bak.renameTo(target)
-                    }
-                    throw IOException("Failed to move temp backup into place")
-                }
-                if (bak.exists()) bak.delete()
-            }
+            moveTempIntoPlace(tmp, target, bak)
         } finally {
             if (tmp.exists()) {
                 tmp.delete()
@@ -448,6 +821,25 @@ object BackupManager {
             if (bak.exists() && target.isFile && target.length() > 0L) {
                 bak.delete()
             }
+        }
+    }
+
+    private fun moveTempIntoPlace(tmp: File, target: File, bak: File) {
+        if (!tmp.renameTo(target)) {
+            val hadTarget = target.exists()
+            if (hadTarget) {
+                if (bak.exists()) bak.delete()
+                if (!target.renameTo(bak)) {
+                    throw IOException("Failed to rotate existing backup file")
+                }
+            }
+            if (!tmp.renameTo(target)) {
+                if (hadTarget && bak.exists()) {
+                    bak.renameTo(target)
+                }
+                throw IOException("Failed to move temp backup into place")
+            }
+            if (bak.exists()) bak.delete()
         }
     }
 

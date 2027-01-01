@@ -1,5 +1,10 @@
 package com.cosmic.dailydiary.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -8,8 +13,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -52,11 +61,14 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,16 +84,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
@@ -96,11 +111,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
+import com.cosmic.dailydiary.data.AudioMemoManager
 import com.cosmic.dailydiary.data.DefaultMoods
 import com.cosmic.dailydiary.data.DiaryEntry
+import com.cosmic.dailydiary.data.MediaFileUtils
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
@@ -112,6 +133,7 @@ import com.cosmic.dailydiary.ui.BackupStatus
 import com.cosmic.dailydiary.ui.ComposerState
 import com.cosmic.dailydiary.ui.DiaryViewModel
 import com.cosmic.dailydiary.ui.components.AddActivityDialog
+import com.cosmic.dailydiary.ui.components.AudioMemoPlayerCard
 import com.cosmic.dailydiary.ui.components.AutoBackupStatusPill
 import com.cosmic.dailydiary.ui.components.EntryCard
 import com.cosmic.dailydiary.ui.components.EntryDetailDialog
@@ -123,14 +145,18 @@ import com.cosmic.dailydiary.ui.components.StreakFlamePill
 import com.cosmic.dailydiary.ui.components.ThemeSwitcherPill
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
 import com.cosmic.dailydiary.ui.components.rememberCurrentHour
+import com.cosmic.dailydiary.ui.theme.DestructiveRed
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
+import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.MoodOnColor
 import com.cosmic.dailydiary.ui.theme.readableColor
 import com.cosmic.dailydiary.ui.theme.readableOnTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -155,8 +181,12 @@ fun TodayScreen(
     onToggleTag: (String) -> Unit = {},
     onApplyTemplate: (WritingTemplate, Boolean) -> Unit,
     onNoteChange: (String) -> Unit,
+    onAppendDictation: (String) -> Unit = {},
     onAddPhoto: (String) -> Unit,
+    onAddPhotos: (List<String>) -> Unit = { list -> list.forEach(onAddPhoto) },
     onRemovePhoto: (String) -> Unit,
+    onSetAudioMemo: (String, Long) -> Unit = { _, _ -> },
+    onRemoveAudioMemo: () -> Unit = {},
     onShufflePrompt: () -> Unit,
     onSave: () -> Unit,
     onEditEntry: (DiaryEntry) -> Unit,
@@ -168,6 +198,7 @@ fun TodayScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
     val scrollState = rememberScrollState()
@@ -184,6 +215,11 @@ fun TodayScreen(
     var showTagInput by remember { mutableStateOf(false) }
     var tagInputText by remember { mutableStateOf("") }
     var photoError by remember { mutableStateOf<String?>(null) }
+    var mediaError by remember { mutableStateOf<String?>(null) }
+    var isSavingPhotos by remember { mutableStateOf(false) }
+    var isRecordingAudio by remember { mutableStateOf(false) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    var recordingStartedAtMs by remember { mutableLongStateOf(0L) }
     var collapsedCategories by remember { mutableStateOf<Set<ActivityCategory>>(emptySet()) }
     var shuffleRotationTarget by remember { mutableFloatStateOf(0f) }
     val shuffleRotation by animateFloatAsState(
@@ -192,19 +228,134 @@ fun TodayScreen(
         label = "shuffleRotate"
     )
 
+    val memoRecorder = remember(context) { AudioMemoManager.MemoRecorder(context) }
+
+    fun finishAudioRecording(discard: Boolean = false) {
+        if (!isRecordingAudio) return
+        isRecordingAudio = false
+        recordingElapsedMs = 0L
+        recordingStartedAtMs = 0L
+        if (discard) {
+            memoRecorder.cancel()
+            return
+        }
+        memoRecorder.stop()
+            .onSuccess { recorded ->
+                mediaError = null
+                onSetAudioMemo(recorded.fileName, recorded.durationMs)
+            }
+            .onFailure { err ->
+                mediaError = err.localizedMessage ?: "Could not save audio memo"
+            }
+    }
+
+    fun startAudioRecordingNow() {
+        mediaError = null
+        memoRecorder.start(
+            onMaxDurationReached = {
+                view.post {
+                    if (isRecordingAudio) {
+                        finishAudioRecording(discard = false)
+                        mediaError = "Reached max memo length (${MediaFileUtils.formatDurationMs(AudioMemoManager.MAX_DURATION_MS)})"
+                    }
+                }
+            }
+        ).onSuccess {
+            recordingStartedAtMs = System.currentTimeMillis()
+            recordingElapsedMs = 0L
+            isRecordingAudio = true
+        }.onFailure { err ->
+            isRecordingAudio = false
+            mediaError = err.localizedMessage ?: "Microphone recording failed"
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, memoRecorder) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && isRecordingAudio) {
+                finishAudioRecording(discard = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (isRecordingAudio) {
+                memoRecorder.cancel()
+                isRecordingAudio = false
+            }
+        }
+    }
+
+    LaunchedEffect(isRecordingAudio, recordingStartedAtMs) {
+        while (isRecordingAudio) {
+            val elapsed = (System.currentTimeMillis() - recordingStartedAtMs).coerceAtLeast(0L)
+            recordingElapsedMs = elapsed
+            if (elapsed >= AudioMemoManager.MAX_DURATION_MS) {
+                finishAudioRecording(discard = false)
+                break
+            }
+            delay(200L)
+        }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startAudioRecordingNow()
+        } else {
+            mediaError = "Microphone permission is required to record voice memos."
+        }
+    }
+
+    val speechDictationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                mediaError = null
+                onAppendDictation(spoken)
+            }
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                PhotoStorageManager.saveCompressedPhoto(context, uri)
-                    .onSuccess { fileName ->
-                        photoError = null
-                        onAddPhoto(fileName)
-                    }
-                    .onFailure { err ->
-                        photoError = err.localizedMessage ?: "Could not attach photo"
-                    }
+        contract = ActivityResultContracts.PickMultipleVisualMedia(
+            maxItems = PhotoStorageManager.MAX_PHOTOS_PER_ENTRY
+        )
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val remaining = (PhotoStorageManager.MAX_PHOTOS_PER_ENTRY - state.attachedPhotos.size).coerceAtLeast(0)
+        if (remaining == 0) {
+            photoError = "Maximum ${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos per entry"
+            return@rememberLauncherForActivityResult
+        }
+        val toProcess = uris.take(remaining)
+        val skipped = uris.size - toProcess.size
+        scope.launch {
+            isSavingPhotos = true
+            try {
+                val savedNames = mutableListOf<String>()
+                var lastErr: String? = null
+                toProcess.forEach { uri ->
+                    PhotoStorageManager.saveCompressedPhoto(context, uri)
+                        .onSuccess { savedNames.add(it) }
+                        .onFailure { err -> lastErr = err.localizedMessage ?: "Could not attach photo" }
+                }
+                if (savedNames.isNotEmpty()) {
+                    onAddPhotos(savedNames)
+                }
+                photoError = when {
+                    lastErr != null -> lastErr
+                    skipped > 0 -> "Maximum ${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos per entry — added ${savedNames.size}"
+                    else -> null
+                }
+            } finally {
+                isSavingPhotos = false
             }
         }
     }
@@ -783,7 +934,7 @@ fun TodayScreen(
             }
         }
 
-        // Reflection Input + Writing Templates + #Tags + Photo Attachments Card
+        // Reflection Input + Writing Templates + #Tags + Media Card
         GlassCard(shape = RoundedCornerShape(26.dp), contentPadding = 16.dp) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -795,39 +946,21 @@ fun TodayScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary
                 )
-                GlassPillSurface(
-                    onClick = {
-                        if (state.attachedPhotos.size >= 4) {
-                            photoError = "Maximum 4 photos per entry"
-                        } else {
-                            runCatching {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }.onFailure {
-                                photoError = "Photo picker unavailable on this device"
-                            }
+                if (state.attachedPhotos.isNotEmpty() || state.audioMemoPath.isNotEmpty()) {
+                    val summaryText = buildList {
+                        if (state.attachedPhotos.isNotEmpty()) {
+                            add("${state.attachedPhotos.size}/${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos")
                         }
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = "Attach photo",
-                            tint = accent,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (state.attachedPhotos.isEmpty()) "Photo" else "${state.attachedPhotos.size}/4",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        if (state.audioMemoPath.isNotEmpty()) {
+                            add("1 memo")
+                        }
+                    }.joinToString(" · ")
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textMuted,
+                        maxLines = 1
+                    )
                 }
             }
 
@@ -1090,6 +1223,219 @@ fun TodayScreen(
                     text = msg,
                     style = MaterialTheme.typography.labelMedium,
                     color = Mood.AWFUL.readableColor(palette.isDark)
+                )
+            }
+
+            mediaError?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Mood.AWFUL.readableColor(palette.isDark)
+                )
+            }
+
+            // Cohesive Bento media toolbar: Photos (max 3), Voice-to-Text Dictation, Audio Memo
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassPillSurface(
+                    onClick = {
+                        if (isSavingPhotos) return@GlassPillSurface
+                        if (state.attachedPhotos.size >= PhotoStorageManager.MAX_PHOTOS_PER_ENTRY) {
+                            photoError = "Maximum ${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos per entry"
+                        } else {
+                            photoError = null
+                            runCatching {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }.onFailure {
+                                photoError = "Photo picker unavailable on this device"
+                            }
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = "Attach photos",
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = when {
+                                isSavingPhotos -> "Saving…"
+                                state.attachedPhotos.isEmpty() -> "Photos"
+                                else -> "Photos ${state.attachedPhotos.size}/${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                GlassPillSurface(
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        mediaError = null
+                        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                            )
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your reflection…")
+                        }
+                        runCatching {
+                            speechDictationLauncher.launch(speechIntent)
+                        }.onFailure {
+                            mediaError = "Voice dictation service is unavailable on this device."
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Dictate text",
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Dictate",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                val recColor = if (palette.isDark) MoodAwfulCrimson else DestructiveRed
+                GlassPillSurface(
+                    accentTint = if (isRecordingAudio) recColor else null,
+                    onClick = {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (isRecordingAudio) {
+                            finishAudioRecording(discard = false)
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                startAudioRecordingNow()
+                            } else {
+                                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isRecordingAudio) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
+                            contentDescription = if (isRecordingAudio) "Stop recording" else "Record voice memo",
+                            tint = if (isRecordingAudio) recColor else accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = when {
+                                isRecordingAudio -> "Stop ${MediaFileUtils.formatDurationMs(recordingElapsedMs)}"
+                                state.audioMemoPath.isNotEmpty() -> "Re-record"
+                                else -> "Voice memo"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isRecordingAudio) recColor else palette.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            if (isRecordingAudio) {
+                val pulseTransition = rememberInfiniteTransition(label = "recPulse")
+                val dotAlpha by pulseTransition.animateFloat(
+                    initialValue = 1f,
+                    targetValue = 0.25f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 600),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "recDotAlpha"
+                )
+                val recColor = if (palette.isDark) MoodAwfulCrimson else DestructiveRed
+                Surface(
+                    color = recColor.copy(alpha = if (palette.isDark) 0.16f else 0.10f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, recColor.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .alpha(dotAlpha)
+                                    .clip(CircleShape)
+                                    .background(recColor)
+                            )
+                            Text(
+                                text = "Recording · ${MediaFileUtils.formatDurationMs(recordingElapsedMs)} / ${MediaFileUtils.formatDurationMs(AudioMemoManager.MAX_DURATION_MS)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(
+                                onClick = { finishAudioRecording(discard = true) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Cancel", color = palette.textSecondary, fontWeight = FontWeight.Medium)
+                            }
+                            TextButton(
+                                onClick = { finishAudioRecording(discard = false) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Save", color = recColor, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.audioMemoPath.isNotEmpty() && !isRecordingAudio) {
+                AudioMemoPlayerCard(
+                    fileName = state.audioMemoPath,
+                    durationMsHint = state.audioDurationMs,
+                    onRemove = onRemoveAudioMemo
                 )
             }
 

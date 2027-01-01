@@ -44,13 +44,36 @@ class DiaryDatabaseMigrationTest {
     }
 
     @Test
-    fun allMigrations_chainFromV1ToV4WithoutDestructiveStatements() {
+    fun migration4To5_addsAudioMemoColumnsNonDestructivelyWithDefaults() {
+        assertEquals(4, DiaryDatabase.MIGRATION_4_5.startVersion)
+        assertEquals(5, DiaryDatabase.MIGRATION_4_5.endVersion)
+
+        val statements = captureStatements { db ->
+            DiaryDatabase.MIGRATION_4_5.migrate(db)
+        }
+        assertEquals(2, statements.size)
+        assertEquals(DiaryDatabase.MIGRATION_4_5_AUDIO_PATH_SQL, statements[0])
+        assertEquals(DiaryDatabase.MIGRATION_4_5_AUDIO_DURATION_SQL, statements[1])
+        assertTrue(statements[0].contains("ALTER TABLE `diary_entries` ADD COLUMN `audioMemoPath` TEXT NOT NULL DEFAULT ''"))
+        assertTrue(statements[1].contains("ALTER TABLE `diary_entries` ADD COLUMN `audioDurationMs` INTEGER NOT NULL DEFAULT 0"))
+        statements.forEach { sql ->
+            assertFalse(sql.contains("DROP TABLE", ignoreCase = true))
+            assertFalse(sql.contains("DELETE FROM", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun allMigrations_chainFromV1ToV5WithoutDestructiveStatements() {
         val migrations = listOf(
             DiaryDatabase.MIGRATION_1_2,
             DiaryDatabase.MIGRATION_2_3,
-            DiaryDatabase.MIGRATION_3_4
+            DiaryDatabase.MIGRATION_3_4,
+            DiaryDatabase.MIGRATION_4_5
         )
-        assertEquals(listOf(1 to 2, 2 to 3, 3 to 4), migrations.map { it.startVersion to it.endVersion })
+        assertEquals(
+            listOf(1 to 2, 2 to 3, 3 to 4, 4 to 5),
+            migrations.map { it.startVersion to it.endVersion }
+        )
 
         val allSql = captureStatements { db ->
             migrations.forEach { it.migrate(db) }

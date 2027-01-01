@@ -5,10 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
+import android.net.Uri
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
+import com.cosmic.dailydiary.data.AudioMemoManager
 import com.cosmic.dailydiary.data.BackupManager
+import com.cosmic.dailydiary.data.BackupRestoreBundle
 import com.cosmic.dailydiary.data.CosmicPrompts
 import com.cosmic.dailydiary.data.DefaultActivities
 import com.cosmic.dailydiary.data.DefaultMoods
@@ -20,6 +23,7 @@ import com.cosmic.dailydiary.data.ExportManager
 import com.cosmic.dailydiary.data.ExportRangeHelper
 import com.cosmic.dailydiary.data.GoalEntity
 import com.cosmic.dailydiary.data.GoalPeriod
+import com.cosmic.dailydiary.data.MediaFileUtils
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.OnThisDayHelper
@@ -48,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.io.OutputStream
 import java.time.DayOfWeek
 import java.time.Instant
@@ -73,6 +78,8 @@ data class ComposerState(
     val prompt: String = CosmicPrompts.promptForDate(LocalDate.now()),
     val note: String = "",
     val attachedPhotos: List<String> = emptyList(),
+    val audioMemoPath: String = "",
+    val audioDurationMs: Long = 0L,
     val savedBannerMessage: String? = null
 )
 
@@ -327,7 +334,8 @@ class DiaryViewModel(
                 state.note.isEmpty() &&
                 state.selectedActivityKeys.isEmpty() &&
                 state.selectedTags.isEmpty() &&
-                state.attachedPhotos.isEmpty()
+                state.attachedPhotos.isEmpty() &&
+                state.audioMemoPath.isEmpty()
             if (isUntouchedIdleDraft) {
                 state.copy(
                     date = today,
@@ -549,6 +557,17 @@ class DiaryViewModel(
         _composer.update { it.copy(note = text, savedBannerMessage = null) }
     }
 
+    fun appendDictatedText(dictated: String) {
+        val cleaned = dictated.trim()
+        if (cleaned.isEmpty()) return
+        _composer.update { state ->
+            state.copy(
+                note = MediaFileUtils.appendDictatedText(state.note, cleaned),
+                savedBannerMessage = null
+            )
+        }
+    }
+
     fun shufflePrompt() {
         _composer.update { state ->
             state.copy(
@@ -560,11 +579,21 @@ class DiaryViewModel(
     }
 
     fun addPhoto(fileName: String) {
+        addPhotos(listOf(fileName))
+    }
+
+    fun addPhotos(fileNames: List<String>) {
+        if (fileNames.isEmpty()) return
         _composer.update { state ->
-            if (state.attachedPhotos.size >= 4 || fileName in state.attachedPhotos) {
+            val (merged, _) = MediaFileUtils.mergeAttachedPhotos(
+                existing = state.attachedPhotos,
+                incoming = fileNames,
+                maxPhotos = PhotoStorageManager.MAX_PHOTOS_PER_ENTRY
+            )
+            if (merged == state.attachedPhotos) {
                 state
             } else {
-                state.copy(attachedPhotos = state.attachedPhotos + fileName, savedBannerMessage = null)
+                state.copy(attachedPhotos = merged, savedBannerMessage = null)
             }
         }
     }
@@ -581,6 +610,38 @@ class DiaryViewModel(
         }
     }
 
+    fun setAudioMemo(fileName: String, durationMs: Long) {
+        val safe = MediaFileUtils.sanitizeFileName(fileName) ?: return
+        val previous = _composer.value.audioMemoPath
+        _composer.update { state ->
+            state.copy(
+                audioMemoPath = safe,
+                audioDurationMs = durationMs.coerceAtLeast(0L),
+                savedBannerMessage = null
+            )
+        }
+        if (previous.isNotEmpty() && previous != safe) {
+            viewModelScope.launch(Dispatchers.IO) {
+                cleanupOrphanAudioIfUnused(previous)
+            }
+        }
+    }
+
+    fun removeAudioMemo() {
+        val previous = _composer.value.audioMemoPath
+        if (previous.isEmpty()) return
+        _composer.update { state ->
+            state.copy(
+                audioMemoPath = "",
+                audioDurationMs = 0L,
+                savedBannerMessage = null
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            cleanupOrphanAudioIfUnused(previous)
+        }
+    }
+
     fun saveEntry() {
         if (!savingInProgress.compareAndSet(false, true)) return
         val state = _composer.value
@@ -592,6 +653,8 @@ class DiaryViewModel(
         viewModelScope.launch {
             try {
                 val isEditing = state.editingEntryId != null
+                var previousPhotos = emptyList<String>()
+                var previousAudio: String? = null
                 if (isEditing) {
                     val existing = dao.getEntryById(state.editingEntryId!!)
                     if (existing == null) {
@@ -603,12 +666,17 @@ class DiaryViewModel(
                         }
                         return@launch
                     }
+                    previousPhotos = existing.photoPaths
+                    previousAudio = existing.audioFileName
                 }
                 val now = System.currentTimeMillis()
                 val trimmedNote = state.note.trim()
                 val mergedTagsCsv = TagUtils.formatTagsCsv(
                     TagUtils.mergeTags(state.selectedTags, trimmedNote)
                 )
+                val safePhotoCsv = MediaFileUtils.formatCsvFileNames(state.attachedPhotos)
+                val safeAudioPath = MediaFileUtils.sanitizeFileName(state.audioMemoPath) ?: ""
+                val safeAudioDuration = if (safeAudioPath.isEmpty()) 0L else state.audioDurationMs.coerceAtLeast(0L)
                 val entry = DiaryEntry(
                     id = state.editingEntryId ?: 0L,
                     date = state.date.toString(),
@@ -617,10 +685,12 @@ class DiaryViewModel(
                     prompt = state.prompt,
                     note = trimmedNote,
                     createdAt = if (isEditing) state.createdAt else now,
-                    photoPathsCsv = state.attachedPhotos.joinToString(","),
+                    photoPathsCsv = safePhotoCsv,
                     customMoodKey = state.selectedMoodKey.ifBlank { mood.name },
                     templateId = state.selectedTemplate.name,
-                    tagsCsv = mergedTagsCsv
+                    tagsCsv = mergedTagsCsv,
+                    audioMemoPath = safeAudioPath,
+                    audioDurationMs = safeAudioDuration
                 )
                 runCatching {
                     dao.upsertEntry(entry)
@@ -630,6 +700,16 @@ class DiaryViewModel(
                         it.copy(savedBannerMessage = "Save failed: ${error.localizedMessage ?: "database error"}")
                     }
                     return@launch
+                }
+
+                // Clean up any photos/audio removed while editing this entry
+                val removedPhotos = previousPhotos.filter { it !in entry.photoPaths }
+                val removedAudio = previousAudio?.takeIf { it != entry.audioFileName }
+                if (removedPhotos.isNotEmpty() || removedAudio != null) {
+                    withContext(Dispatchers.IO) {
+                        removedPhotos.forEach { cleanupOrphanPhotoIfUnused(it) }
+                        if (removedAudio != null) cleanupOrphanAudioIfUnused(removedAudio)
+                    }
                 }
 
                 val backupResult = if (preferences.autoBackupEnabled) {
@@ -653,7 +733,8 @@ class DiaryViewModel(
                         current.note == state.note &&
                         current.selectedActivityKeys == state.selectedActivityKeys &&
                         current.selectedTags == state.selectedTags &&
-                        current.attachedPhotos == state.attachedPhotos
+                        current.attachedPhotos == state.attachedPhotos &&
+                        current.audioMemoPath == state.audioMemoPath
                     if (stillSameDraft) {
                         ComposerState(
                             date = today,
@@ -666,6 +747,8 @@ class DiaryViewModel(
                             prompt = CosmicPrompts.promptForDate(today),
                             note = "",
                             attachedPhotos = emptyList(),
+                            audioMemoPath = "",
+                            audioDurationMs = 0L,
                             savedBannerMessage = savedMessage
                         )
                     } else {
@@ -693,6 +776,8 @@ class DiaryViewModel(
             prompt = entry.prompt.ifBlank { CosmicPrompts.promptForDate(parsedDate) },
             note = entry.note,
             attachedPhotos = entry.photoPaths,
+            audioMemoPath = entry.audioFileName ?: "",
+            audioDurationMs = if (entry.hasAudioMemo) entry.audioDurationMs else 0L,
             savedBannerMessage = null
         )
     }
@@ -713,9 +798,11 @@ class DiaryViewModel(
             if (_composer.value.editingEntryId == entry.id) {
                 cancelEditing()
             }
-            if (entry.photoPaths.isNotEmpty()) {
+            val audioFile = entry.audioFileName
+            if (entry.photoPaths.isNotEmpty() || audioFile != null) {
                 withContext(Dispatchers.IO) {
                     entry.photoPaths.forEach { cleanupOrphanPhotoIfUnused(it) }
+                    if (audioFile != null) cleanupOrphanAudioIfUnused(audioFile)
                 }
             }
             triggerSilentAutoBackup()
@@ -729,6 +816,16 @@ class DiaryViewModel(
         if (!stillReferencedInDb && !inComposer) {
             runCatching {
                 PhotoStorageManager.deletePhotoFiles(appContext, listOf(fileName))
+            }
+        }
+    }
+
+    private suspend fun cleanupOrphanAudioIfUnused(fileName: String) {
+        val stillReferencedInDb = dao.getAllEntriesOnce().any { it.audioFileName == fileName }
+        val inComposer = _composer.value.audioMemoPath == fileName
+        if (!stillReferencedInDb && !inComposer) {
+            runCatching {
+                AudioMemoManager.deleteAudioFiles(appContext, listOf(fileName))
             }
         }
     }
@@ -1011,6 +1108,43 @@ class DiaryViewModel(
         }
     }
 
+    suspend fun writeBackupZip(outputStream: OutputStream) {
+        val allEntries = dao.getAllEntriesOnce()
+        val allActivities = dao.getAllActivitiesOnce()
+        val allMoods = dao.getAllMoodsOnce()
+        val allGoals = dao.getAllGoalsOnce()
+        val allReminders = dao.getAllRemindersOnce()
+        withContext(Dispatchers.IO) {
+            BackupManager.writeBackupZip(
+                context = appContext,
+                entries = allEntries,
+                activities = allActivities,
+                outputStream = outputStream,
+                moods = allMoods,
+                goals = allGoals,
+                reminders = allReminders
+            )
+        }
+    }
+
+    suspend fun createShareableBackupZipUri(): Uri {
+        val allEntries = dao.getAllEntriesOnce()
+        val allActivities = dao.getAllActivitiesOnce()
+        val allMoods = dao.getAllMoodsOnce()
+        val allGoals = dao.getAllGoalsOnce()
+        val allReminders = dao.getAllRemindersOnce()
+        return withContext(Dispatchers.IO) {
+            BackupManager.createShareableBackupZipUri(
+                context = appContext,
+                entries = allEntries,
+                activities = allActivities,
+                moods = allMoods,
+                goals = allGoals,
+                reminders = allReminders
+            )
+        }
+    }
+
     suspend fun exportCsv(): String {
         val allEntries = dao.getAllEntriesOnce()
         val allActivities = dao.getAllActivitiesOnce()
@@ -1086,10 +1220,47 @@ class DiaryViewModel(
         return importBackupJson(json)
     }
 
+    data class RestoreSummary(
+        val insertedEntryCount: Int,
+        val activityCount: Int,
+        val restoredPhotoCount: Int = 0,
+        val restoredAudioCount: Int = 0
+    )
+
+    suspend fun importBackupFromStream(inputStream: InputStream): Result<RestoreSummary> = runCatching {
+        val bundle = withContext(Dispatchers.IO) {
+            BackupManager.importBackupFromStream(appContext, inputStream)
+        }
+        try {
+            val outcome = applyRestoreBundle(bundle)
+            RestoreSummary(
+                insertedEntryCount = outcome.insertedEntryCount,
+                activityCount = outcome.activityCount,
+                restoredPhotoCount = outcome.bundle.restoredPhotoCount,
+                restoredAudioCount = outcome.bundle.restoredAudioCount
+            )
+        } catch (e: Exception) {
+            bundle.newlyCreatedMediaFiles.forEach { file ->
+                runCatching { if (file.exists()) file.delete() }
+            }
+            throw e
+        }
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
+    }
+
     suspend fun importBackupJson(json: String): Result<Pair<Int, Int>> = runCatching {
         val payload = withContext(Dispatchers.Default) {
             BackupManager.importFromJson(json)
         }
+        val result = applyRestoreBundle(BackupRestoreBundle(payload = payload))
+        result.insertedEntryCount to result.activityCount
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
+    }
+
+    private suspend fun applyRestoreBundle(bundle: BackupRestoreBundle): RestoreOutcome {
+        val payload = bundle.payload
         ensureDefaultDataSeeded()
         var insertedEntryCount = 0
         val remindersToSchedule = mutableListOf<ReminderEntity>()
@@ -1136,9 +1307,20 @@ class DiaryViewModel(
             performAutoBackupInternal()
         }
         refreshWidget()
-        insertedEntryCount to payload.activities.size
-    }.onFailure { error ->
-        if (error is CancellationException) throw error
+        return RestoreOutcome(
+            bundle = bundle.copy(payload = payload),
+            insertedEntryCount = insertedEntryCount,
+            activityCount = payload.activities.size
+        )
+    }
+
+    private data class RestoreOutcome(
+        val bundle: BackupRestoreBundle,
+        val insertedEntryCount: Int,
+        val activityCount: Int
+    ) {
+        val payload get() = bundle.payload
+        val restoredEntryCountPair: Pair<Int, Int> get() = insertedEntryCount to activityCount
     }
 
     companion object {

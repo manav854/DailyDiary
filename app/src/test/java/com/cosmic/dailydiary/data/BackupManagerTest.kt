@@ -52,7 +52,7 @@ class BackupManagerTest {
         val json = BackupManager.exportToJson(entries, activities, exportedAt)
         val root = JSONObject(json)
         assertEquals("DailyDiary", root.getString("app"))
-        assertEquals(4, root.getInt("version"))
+        assertEquals(5, root.getInt("version"))
         assertEquals(exportedAt, root.getLong("exportedAt"))
 
         val imported = BackupManager.importFromJson(json)
@@ -430,5 +430,46 @@ class BackupManagerTest {
         val legacyPayload = BackupManager.importFromJson(v3AndAliasJson)
         assertEquals("", legacyPayload.entries[0].tagsCsv)
         assertEquals("travel,family", legacyPayload.entries[1].tagsCsv)
+    }
+
+    @Test
+    fun exportAndImportV5_roundTripsAudioMemoAndSanitizesTraversalPaths() {
+        val entries = listOf(
+            DiaryEntry(
+                id = 9L,
+                date = "2027-01-01",
+                moodLevel = 4,
+                activitiesCsv = "MUSIC",
+                prompt = "Evening note",
+                note = "Short memo",
+                createdAt = 50_000L,
+                photoPathsCsv = "a.jpg,b.jpg",
+                tagsCsv = "voice",
+                audioMemoPath = "memo_50000_abcd1234.m4a",
+                audioDurationMs = 18_250L
+            )
+        )
+        val json = BackupManager.exportToJson(entries, emptyList(), exportedAt = 51_000L)
+        val imported = BackupManager.importFromJson(json)
+        assertEquals("memo_50000_abcd1234.m4a", imported.entries.single().audioMemoPath)
+        assertEquals(18_250L, imported.entries.single().audioDurationMs)
+
+        val unsafeAndLegacyJson = """
+            {
+              "version": 5,
+              "entries": [
+                { "date": "2026-12-31", "moodLevel": 3, "note": "v1.3 entry without audio" },
+                { "date": "2027-01-01", "moodLevel": 5, "note": "Traversal", "audioMemoPath": "../secret.m4a", "audioDurationMs": 9999 },
+                { "date": "2027-01-02", "moodLevel": 5, "note": "Negative duration", "audioMemoPath": "ok.m4a", "audioDurationMs": -42 }
+              ]
+            }
+        """.trimIndent()
+        val parsed = BackupManager.importFromJson(unsafeAndLegacyJson).entries
+        assertEquals("", parsed[0].audioMemoPath)
+        assertEquals(0L, parsed[0].audioDurationMs)
+        assertEquals("", parsed[1].audioMemoPath)
+        assertEquals(0L, parsed[1].audioDurationMs)
+        assertEquals("ok.m4a", parsed[2].audioMemoPath)
+        assertEquals(0L, parsed[2].audioDurationMs)
     }
 }

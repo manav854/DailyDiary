@@ -414,4 +414,59 @@ class DiaryViewModelTest {
         assertEquals(15, prefs.smartReminderMinute)
         assertFalse(prefs.reminderEnabled)
     }
+
+    @Test
+    fun mediaAttachments_enforceMaxThreePersistAudioDictationAndCleanUpAudioOrphans() = runTest {
+        val audioDir = java.io.File(context.filesDir, "media/audio").apply { mkdirs() }
+        val memo1 = java.io.File(audioDir, "memo_1.m4a").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val memo2 = java.io.File(audioDir, "memo_2.m4a").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+
+        val vm = DiaryViewModel(dao, prefs, context)
+        vm.selectMood(Mood.GOOD)
+        vm.updateNote("Started typing.")
+        vm.appendDictatedText("Then dictated a thought.")
+        vm.addPhotos(listOf("p1.jpg", "p2.jpg", "p3.jpg", "p4.jpg", "p1.jpg"))
+        vm.setAudioMemo("memo_1.m4a", 12_300L)
+        vm.saveEntry()
+
+        val saved = dao.getAllEntriesOnce().single()
+        assertEquals("Started typing. Then dictated a thought.", saved.note)
+        assertEquals(listOf("p1.jpg", "p2.jpg", "p3.jpg"), saved.photoPaths)
+        assertEquals("memo_1.m4a", saved.audioMemoPath)
+        assertEquals(12_300L, saved.audioDurationMs)
+        assertTrue(vm.composer.value.attachedPhotos.isEmpty())
+        assertEquals("", vm.composer.value.audioMemoPath)
+        assertEquals(0L, vm.composer.value.audioDurationMs)
+
+        // Edit entry: replace memo_1 with memo_2 and remove p3 -> memo_1 deleted once saved
+        vm.startEditing(saved)
+        assertEquals("memo_1.m4a", vm.composer.value.audioMemoPath)
+        assertEquals(listOf("p1.jpg", "p2.jpg", "p3.jpg"), vm.composer.value.attachedPhotos)
+        vm.removePhoto("p3.jpg")
+        vm.setAudioMemo("memo_2.m4a", 5_400L)
+        assertTrue("DB-referenced memo_1 should stay until save or cancel", memo1.exists())
+        vm.saveEntry()
+
+        val updated = dao.getEntryById(saved.id)!!
+        assertEquals(listOf("p1.jpg", "p2.jpg"), updated.photoPaths)
+        assertEquals("memo_2.m4a", updated.audioMemoPath)
+        assertEquals(5_400L, updated.audioDurationMs)
+        // Dispatchers.IO runs outside runTest virtual clock; poll briefly for file deletion
+        var waited = 0
+        while (memo1.exists() && waited < 100) {
+            Thread.sleep(10L)
+            waited++
+        }
+        assertFalse(memo1.exists())
+        assertTrue(memo2.exists())
+
+        // Delete entry -> memo_2 cleaned up
+        vm.deleteEntry(updated)
+        waited = 0
+        while (memo2.exists() && waited < 100) {
+            Thread.sleep(10L)
+            waited++
+        }
+        assertFalse(memo2.exists())
+    }
 }

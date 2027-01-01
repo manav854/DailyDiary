@@ -142,6 +142,7 @@ import com.cosmic.dailydiary.data.UpdateChecker
 import com.cosmic.dailydiary.data.UpdateInfo
 import com.cosmic.dailydiary.security.BiometricHelper
 import com.cosmic.dailydiary.ui.BackupStatus
+import com.cosmic.dailydiary.ui.DiaryViewModel
 import com.cosmic.dailydiary.ui.components.ActivityEditorDialog
 import com.cosmic.dailydiary.ui.components.AddActivityDialog
 import com.cosmic.dailydiary.ui.components.AutoBackupStatusPill
@@ -164,6 +165,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
@@ -228,7 +230,15 @@ fun SettingsScreen(
     onToggleReminder: (ReminderEntity, Boolean) -> Unit,
     onDeleteReminder: (ReminderEntity) -> Unit,
     onExportJson: suspend () -> String,
+    onWriteBackupZip: suspend (OutputStream) -> Unit = {},
+    onCreateBackupZipShareUri: suspend () -> Uri = { throw IllegalStateException("ZIP export unavailable") },
     onImportJson: suspend (String) -> Result<Pair<Int, Int>>,
+    onImportBackupStream: suspend (InputStream) -> Result<DiaryViewModel.RestoreSummary> = { stream ->
+        val text = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        onImportJson(text).map { (entriesCount, actsCount) ->
+            DiaryViewModel.RestoreSummary(entriesCount, actsCount)
+        }
+    },
     onExportCsv: suspend () -> String,
     onExportMarkdown: suspend (ExportDateRange) -> String = { "" },
     onWritePdf: suspend (OutputStream, ExportDateRange) -> Unit,
@@ -330,21 +340,19 @@ fun SettingsScreen(
         }
     }
 
-    // SAF JSON Export (ActivityResultContracts.CreateDocument)
+    // SAF ZIP Backup Export (JSON + photos + audio memos)
     val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
+        contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                val json = onExportJson()
                 withContext(Dispatchers.IO) {
-                    val bytes = json.toByteArray(Charsets.UTF_8)
                     val stream = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
                         ?: context.contentResolver.openOutputStream(uri)
                         ?: throw IOException("Unable to open destination file")
                     stream.use { out ->
-                        out.write(bytes)
+                        onWriteBackupZip(out)
                         out.flush()
                     }
                 }
@@ -352,8 +360,8 @@ fun SettingsScreen(
                 onExternalBackupSaved()
                 val isDrive = uri.authority?.contains("docs", ignoreCase = true) == true
                 showFeedback(
-                    if (isDrive) "Backup exported to Google Drive!"
-                    else "Backup file exported successfully!"
+                    if (isDrive) "ZIP backup (with media) saved to Google Drive!"
+                    else "ZIP backup (with media) exported successfully!"
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -362,17 +370,32 @@ fun SettingsScreen(
         }
     }
 
-    // SAF JSON Restore (ActivityResultContracts.OpenDocument with ["application/json", "*/*"])
+    // SAF Restore (supports v1.5+ .zip with media AND legacy v1.1-v1.4 plain .json)
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                val text = readBackupTextSafely(context, uri)
-                onImportJson(text).getOrThrow()
-            }.onSuccess { (entryCount, activityCount) ->
-                showFeedback("Restored $entryCount new entries & synced $activityCount activities!")
+                withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("Unable to open selected backup file")
+                    input.use { stream ->
+                        onImportBackupStream(stream).getOrThrow()
+                    }
+                }
+            }.onSuccess { summary ->
+                val parts = mutableListOf(
+                    "${summary.insertedEntryCount} new entries",
+                    "${summary.activityCount} activities"
+                )
+                if (summary.restoredPhotoCount > 0) {
+                    parts.add("${summary.restoredPhotoCount} photos")
+                }
+                if (summary.restoredAudioCount > 0) {
+                    parts.add("${summary.restoredAudioCount} audio memos")
+                }
+                showFeedback("Restored ${parts.joinToString(", ")}!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 showDetailedError("Restore Failed", "Could not restore your backup", err)
@@ -928,18 +951,15 @@ fun SettingsScreen(
                 }
             }
 
-            // Primary: Save to Google Drive via FileProvider + Android Share Sheet
+            // Primary: Save to Google Drive (ZIP with JSON + photos + audio memos) via FileProvider + Android Share Sheet
             Button(
                 onClick = {
                     scope.launch {
                         runCatching {
-                            val json = onExportJson()
-                            val backupFileName = "DailyDiary_Backup_${LocalDate.now()}.json"
-                            val uri = withContext(Dispatchers.IO) {
-                                BackupManager.createShareableBackupUri(context, json)
-                            }
+                            val backupFileName = "DailyDiary_Backup_${LocalDate.now()}.zip"
+                            val uri = onCreateBackupZipShareUri()
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/json"
+                                type = "application/zip"
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
                                 putExtra(Intent.EXTRA_TITLE, backupFileName)
@@ -951,7 +971,7 @@ fun SettingsScreen(
                             }
                             context.startActivity(chooser)
                         }.onSuccess {
-                            showFeedback("Tap \"Drive\" in the Share Sheet and choose a folder to save.")
+                            showFeedback("Tap \"Drive\" in the Share Sheet and choose a folder to save your ZIP backup.")
                         }.onFailure { err ->
                             if (err is CancellationException) throw err
                             showDetailedError("Export Failed", "Could not share backup to Google Drive", err)
@@ -967,12 +987,12 @@ fun SettingsScreen(
                 Text("Save to Google Drive", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
-            // Secondary: SAF Export File & Restore from Backup
+            // Secondary: SAF Export File (.zip) & Restore from Backup (.zip or legacy .json)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = {
                         runCatching {
-                            createDocumentLauncher.launch("DailyDiary_Backup_${LocalDate.now()}.json")
+                            createDocumentLauncher.launch("DailyDiary_Backup_${LocalDate.now()}.zip")
                         }.onFailure { err ->
                             showDetailedError("Export Failed", "Could not open file picker", err)
                         }
@@ -984,13 +1004,13 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Export File", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Export ZIP", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
                     onClick = {
                         runCatching {
-                            openDocumentLauncher.launch(arrayOf("application/json", "*/*"))
+                            openDocumentLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
                         }.onFailure { err ->
                             showDetailedError("Restore Failed", "Could not open file picker", err)
                         }

@@ -18,14 +18,18 @@ data class DiaryEntry(
     val prompt: String,
     val note: String,
     val createdAt: Long = System.currentTimeMillis(),
-    /** Comma-separated local relative filenames under filesDir/photos/ */
+    /** Comma-separated local relative filenames under filesDir/media/photos/ (or legacy filesDir/photos/) */
     val photoPathsCsv: String = "",
     /** Optional MoodEntity.key for custom moods; empty falls back to Mood.fromLevel(moodLevel) */
     val customMoodKey: String = "",
     /** Optional WritingTemplate.name used when composing */
     val templateId: String = "",
     /** Comma-separated normalized tag names (without leading '#') */
-    val tagsCsv: String = ""
+    val tagsCsv: String = "",
+    /** Optional relative filename for an attached M4A/AAC voice memo under filesDir/media/audio/ */
+    val audioMemoPath: String = "",
+    /** Recorded duration in milliseconds for [audioMemoPath] (0 if unknown or no audio attached) */
+    val audioDurationMs: Long = 0L
 ) {
     val mood: Mood
         get() = Mood.fromLevel(moodLevel)
@@ -41,14 +45,13 @@ data class DiaryEntry(
         }
 
     val photoPaths: List<String>
-        get() = if (photoPathsCsv.isBlank()) {
-            emptyList()
-        } else {
-            photoPathsCsv.split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-        }
+        get() = MediaFileUtils.parseCsvFileNames(photoPathsCsv)
+
+    val audioFileName: String?
+        get() = MediaFileUtils.sanitizeFileName(audioMemoPath)
+
+    val hasAudioMemo: Boolean
+        get() = audioFileName != null
 
     val tags: List<String>
         get() = TagUtils.parseTagsCsv(tagsCsv)

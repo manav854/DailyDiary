@@ -16,9 +16,11 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 object PhotoStorageManager {
-    private const val PHOTOS_DIR = "photos"
-    private const val MAX_DIMENSION_PX = 1280
-    private const val JPEG_QUALITY = 82
+    const val MAX_PHOTOS_PER_ENTRY = MediaFileUtils.MAX_PHOTOS_PER_ENTRY
+    private const val PHOTOS_DIR = MediaFileUtils.PHOTOS_SUBDIR
+    private const val LEGACY_PHOTOS_DIR = MediaFileUtils.LEGACY_PHOTOS_SUBDIR
+    private const val MAX_DIMENSION_PX = 1600
+    private const val JPEG_QUALITY = 80
     private const val THUMB_CACHE_MAX_ITEMS = 48
 
     private val thumbCache = LruCache<String, ImageBitmap>(THUMB_CACHE_MAX_ITEMS)
@@ -31,18 +33,18 @@ object PhotoStorageManager {
         return dir
     }
 
-    fun resolvePhotoFile(context: Context, fileName: String): File? {
-        val safeName = fileName.trim()
-        if (safeName.isEmpty() || safeName.contains("/") || safeName.contains("\\") || safeName.contains("..")) {
-            return null
-        }
-        val file = File(getPhotosDir(context), safeName)
-        return file.takeIf { it.exists() && it.length() > 0L }
-    }
+    fun getLegacyPhotosDir(context: Context): File =
+        File(context.applicationContext.filesDir, LEGACY_PHOTOS_DIR)
+
+    fun getAllPhotoSearchDirs(context: Context): List<File> =
+        listOf(getPhotosDir(context), getLegacyPhotosDir(context))
+
+    fun resolvePhotoFile(context: Context, fileName: String): File? =
+        MediaFileUtils.resolveExistingFile(getAllPhotoSearchDirs(context), fileName)
 
     /**
-     * Copies and compresses a picked gallery image into app-private filesDir/photos/,
-     * returning the relative filename (safe for Room storage & Android Auto Backup).
+     * Copies, EXIF-rotates, resizes (max 1600px), and compresses (JPEG 80%) a picked image
+     * into app-private `filesDir/media/photos/`, returning the relative filename.
      */
     suspend fun saveCompressedPhoto(context: Context, sourceUri: Uri): Result<String> =
         withContext(Dispatchers.IO) {
@@ -90,7 +92,8 @@ object PhotoStorageManager {
                 val rotated = applyExifOrientation(rawBitmap, orientation)
                 val scaled = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
 
-                FileOutputStream(destFile).use { out ->
+                val destTmp = File(dir, "$fileName.out.tmp")
+                FileOutputStream(destTmp).use { out ->
                     scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
                     out.flush()
                 }
@@ -98,6 +101,10 @@ object PhotoStorageManager {
                 if (rotated !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
                 if (!scaled.isRecycled) scaled.recycle()
                 tmpFile.delete()
+                if (!destTmp.renameTo(destFile)) {
+                    destTmp.copyTo(destFile, overwrite = true)
+                    destTmp.delete()
+                }
 
                 fileName
             }
@@ -124,14 +131,10 @@ object PhotoStorageManager {
         }
 
     fun deletePhotoFiles(context: Context, fileNames: Collection<String>) {
-        val dir = getPhotosDir(context)
+        val dirs = getAllPhotoSearchDirs(context)
+        MediaFileUtils.deleteFilesFromDirs(dirs, fileNames)
         fileNames.forEach { name ->
-            val safe = name.trim()
-            if (safe.isEmpty() || safe.contains("/") || safe.contains("\\") || safe.contains("..")) return@forEach
-            runCatching {
-                val file = File(dir, safe)
-                if (file.exists()) file.delete()
-            }
+            val safe = MediaFileUtils.sanitizeFileName(name) ?: return@forEach
             // Clear cached thumbnails for this photo
             val keys = thumbCache.snapshot().keys.filter { it.startsWith("$safe@") }
             keys.forEach { thumbCache.remove(it) }

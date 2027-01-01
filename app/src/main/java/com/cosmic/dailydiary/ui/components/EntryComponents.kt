@@ -29,7 +29,10 @@ import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,10 +43,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -65,10 +72,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.media.MediaPlayer
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
+import com.cosmic.dailydiary.data.AudioMemoManager
 import com.cosmic.dailydiary.data.DefaultActivities
 import com.cosmic.dailydiary.data.DiaryEntry
+import com.cosmic.dailydiary.data.MediaFileUtils
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
@@ -79,6 +92,7 @@ import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.readableColor
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -145,13 +159,250 @@ fun LocalPhotoThumbnail(
 }
 
 @Composable
+fun AudioMemoPlayerCard(
+    fileName: String,
+    durationMsHint: Long = 0L,
+    onRemove: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var mediaPlayer by remember(fileName) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(fileName) { mutableStateOf(false) }
+    var positionMs by remember(fileName) { mutableLongStateOf(0L) }
+    var totalDurationMs by remember(fileName) { mutableLongStateOf(durationMsHint.coerceAtLeast(0L)) }
+    var errorText by remember(fileName) { mutableStateOf<String?>(null) }
+    var isUserScrubbing by remember(fileName) { mutableStateOf(false) }
+    var scrubPositionMs by remember(fileName) { mutableLongStateOf(0L) }
+
+    val audioFile = remember(fileName, context) {
+        AudioMemoManager.resolveAudioFile(context, fileName)
+    }
+
+    val pauseCallback = remember(fileName) {
+        {
+            runCatching {
+                mediaPlayer?.takeIf { it.isPlaying }?.pause()
+            }
+            isPlaying = false
+        }
+    }
+
+    fun releasePlayer() {
+        AudioMemoManager.releasePlaybackClaim(pauseCallback)
+        mediaPlayer?.let { mp ->
+            runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.release() }
+        }
+        mediaPlayer = null
+        isPlaying = false
+    }
+
+    DisposableEffect(fileName, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                pauseCallback()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            releasePlayer()
+        }
+    }
+
+    LaunchedEffect(isPlaying, mediaPlayer, isUserScrubbing) {
+        while (isPlaying) {
+            val mp = mediaPlayer ?: break
+            if (!isUserScrubbing) {
+                val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(positionMs)
+                positionMs = pos.coerceAtLeast(0L)
+            }
+            delay(150L)
+        }
+    }
+
+    fun togglePlayPause() {
+        if (audioFile == null) {
+            errorText = "Audio memo file unavailable"
+            return
+        }
+        errorText = null
+        if (isPlaying) {
+            pauseCallback()
+            return
+        }
+        runCatching {
+            AudioMemoManager.claimPlayback(pauseCallback)
+            val player = mediaPlayer ?: AudioMemoManager.createPreparedPlayer(audioFile).apply {
+                setOnCompletionListener { mp ->
+                    isPlaying = false
+                    positionMs = 0L
+                    runCatching { mp.seekTo(0) }
+                    AudioMemoManager.releasePlaybackClaim(pauseCallback)
+                }
+                setOnErrorListener { _, _, _ ->
+                    errorText = "Playback failed"
+                    releasePlayer()
+                    true
+                }
+            }.also { created ->
+                mediaPlayer = created
+                val dur = runCatching { created.duration.toLong() }.getOrDefault(0L)
+                if (dur > 0L) totalDurationMs = dur
+            }
+            if (positionMs >= totalDurationMs && totalDurationMs > 0L) {
+                player.seekTo(0)
+                positionMs = 0L
+            }
+            player.start()
+            isPlaying = true
+        }.onFailure { err ->
+            errorText = err.localizedMessage ?: "Unable to play audio memo"
+            releasePlayer()
+        }
+    }
+
+    val effectiveDuration = totalDurationMs.coerceAtLeast(1L)
+    val displayedPosition = if (isUserScrubbing) scrubPositionMs else positionMs
+
+    Surface(
+        color = palette.glassChipFill,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, if (isPlaying) accent.copy(alpha = 0.55f) else palette.borderSubtle),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = if (palette.isDark) 0.22f else 0.16f))
+                        .border(1.dp, accent.copy(alpha = 0.65f), CircleShape)
+                        .clickable { togglePlayPause() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause voice memo" else "Play voice memo",
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Voice memo",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = "${MediaFileUtils.formatDurationMs(displayedPosition)} / ${MediaFileUtils.formatDurationMs(totalDurationMs)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textSecondary,
+                            maxLines = 1
+                        )
+                    }
+
+                    Slider(
+                        value = displayedPosition.toFloat().coerceIn(0f, effectiveDuration.toFloat()),
+                        onValueChange = { value ->
+                            isUserScrubbing = true
+                            scrubPositionMs = value.toLong()
+                        },
+                        onValueChangeFinished = {
+                            val target = scrubPositionMs.coerceIn(0L, effectiveDuration)
+                            positionMs = target
+                            runCatching { mediaPlayer?.seekTo(target.toInt()) }
+                            isUserScrubbing = false
+                        },
+                        valueRange = 0f..effectiveDuration.toFloat(),
+                        enabled = audioFile != null,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = palette.borderSubtle
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                    )
+                }
+
+                if (onRemove != null) {
+                    IconButton(
+                        onClick = {
+                            releasePlayer()
+                            onRemove()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Remove voice memo",
+                            tint = if (palette.isDark) MoodAwfulCrimson else DestructiveRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            errorText?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (palette.isDark) MoodAwfulCrimson else DestructiveRed
+                )
+            } ?: if (audioFile == null) {
+                Text(
+                    text = "Audio file missing from device storage",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textMuted
+                )
+            } else Unit
+        }
+    }
+}
+
+@Composable
 fun PhotoViewerDialog(
     fileName: String,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = fileName) {
-        value = PhotoStorageManager.loadBitmap(context, fileName, maxSizePx = 1280)
+        value = PhotoStorageManager.loadBitmap(context, fileName, maxSizePx = 1600)
     }
 
     Dialog(
@@ -382,6 +633,13 @@ fun EntryCard(
                     )
                 }
             }
+        }
+
+        entry.audioFileName?.let { audioFile ->
+            AudioMemoPlayerCard(
+                fileName = audioFile,
+                durationMsHint = entry.audioDurationMs
+            )
         }
 
         if (entry.note.isNotBlank()) {
@@ -1012,6 +1270,12 @@ fun EntryDetailDialog(
                             )
                         }
                     }
+                }
+                entry.audioFileName?.let { audioFile ->
+                    AudioMemoPlayerCard(
+                        fileName = audioFile,
+                        durationMsHint = entry.audioDurationMs
+                    )
                 }
             }
         },
