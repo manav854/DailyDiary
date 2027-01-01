@@ -78,6 +78,48 @@ object AudioMemoManager {
         }
     }
 
+    private val allowedAudioExtensions = setOf("m4a", "mp4", "aac", "mp3", "wav", "ogg", "3gp", "caf")
+
+    /**
+     * Copies an imported audio memo into app-private `filesDir/media/audio/` and reads its duration.
+     */
+    suspend fun saveImportedAudioFile(
+        context: Context,
+        sourceFile: File,
+        extensionHint: String = "m4a",
+        fallbackDurationMs: Long = 0L
+    ): Result<RecordedAudioMemo> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!sourceFile.isFile || sourceFile.length() <= 0L) {
+                error("Audio file is missing or empty")
+            }
+            val cleanExt = extensionHint.trim().trimStart('.').lowercase()
+                .takeIf { it in allowedAudioExtensions } ?: "m4a"
+            val dir = getAudioDir(context.applicationContext)
+            val fileName = "memo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.$cleanExt"
+            val dest = File(dir, fileName)
+            val tmp = File(dir, "$fileName.tmp")
+            try {
+                sourceFile.inputStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                if (!tmp.renameTo(dest)) {
+                    tmp.copyTo(dest, overwrite = true)
+                    tmp.delete()
+                }
+            } catch (e: Exception) {
+                runCatching { if (tmp.exists()) tmp.delete() }
+                runCatching { if (dest.exists()) dest.delete() }
+                throw e
+            }
+            val durationMs = readDurationMs(dest).takeIf { it > 0L } ?: fallbackDurationMs.coerceAtLeast(0L)
+            RecordedAudioMemo(fileName = fileName, durationMs = durationMs)
+        }
+    }
+
     /**
      * Lightweight wrapper around [MediaRecorder] for short M4A/AAC voice memos.
      * Keep one instance per recording session and always call [stop] or [cancel].

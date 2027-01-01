@@ -19,6 +19,13 @@
 -keep class com.cosmic.dailydiary.data.MediaFileUtils { *; }
 -keep class com.cosmic.dailydiary.data.PhotoStorageManager { *; }
 -keep class com.cosmic.dailydiary.data.AudioMemoManager { *; }
+-keep class com.cosmic.dailydiary.data.ExternalDiaryImporter { *; }
+-keep class com.cosmic.dailydiary.data.ExternalImportSource { *; }
+-keep class com.cosmic.dailydiary.data.ImportedDiaryRecord { *; }
+-keep class com.cosmic.dailydiary.data.ExternalImportPreview { *; }
+-keep class com.cosmic.dailydiary.data.ExternalImportProgress { *; }
+-keep class com.cosmic.dailydiary.data.ExternalImportSummary { *; }
+-keep class com.cosmic.dailydiary.data.StagedExternalImport { *; }
 -keep enum com.cosmic.dailydiary.data.** { *; }
 
 # Keep Room database & DAO implementations

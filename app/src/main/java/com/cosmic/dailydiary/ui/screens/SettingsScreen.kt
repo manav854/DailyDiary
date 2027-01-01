@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoveToInbox
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -137,11 +138,15 @@ import com.cosmic.dailydiary.data.ExportDateRange
 import com.cosmic.dailydiary.data.ExportFormat
 import com.cosmic.dailydiary.data.ExportManager
 import com.cosmic.dailydiary.data.ExportRangeHelper
+import com.cosmic.dailydiary.data.ExternalImportProgress
+import com.cosmic.dailydiary.data.ExternalImportSource
+import com.cosmic.dailydiary.data.ExternalImportSummary
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ReminderEntity
+import com.cosmic.dailydiary.data.StagedExternalImport
 import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.data.UpdateCheckResult
 import com.cosmic.dailydiary.data.UpdateChecker
@@ -153,6 +158,7 @@ import com.cosmic.dailydiary.ui.DiaryViewModel
 import com.cosmic.dailydiary.ui.components.ActivityEditorDialog
 import com.cosmic.dailydiary.ui.components.AddActivityDialog
 import com.cosmic.dailydiary.ui.components.AutoBackupStatusPill
+import com.cosmic.dailydiary.ui.components.ExternalImportDialog
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.MoodEditorDialog
@@ -254,6 +260,12 @@ fun SettingsScreen(
             DiaryViewModel.RestoreSummary(entriesCount, actsCount)
         }
     },
+    onStageExternalImport: suspend (InputStream, String, ExternalImportSource) -> Result<StagedExternalImport> = { _, _, _ ->
+        Result.failure(IllegalStateException("External import unavailable"))
+    },
+    onCommitExternalImport: suspend (StagedExternalImport, Boolean, (ExternalImportProgress) -> Unit) -> Result<ExternalImportSummary> = { _, _, _ ->
+        Result.failure(IllegalStateException("External import unavailable"))
+    },
     onExportCsv: suspend () -> String,
     onExportMarkdown: suspend (ExportDateRange) -> String = { "" },
     onWritePdf: suspend (OutputStream, ExportDateRange) -> Unit,
@@ -281,6 +293,7 @@ fun SettingsScreen(
 
     var showExportEntriesDialog by remember { mutableStateOf(false) }
     var pendingExportRange by remember { mutableStateOf<ExportDateRange>(ExportDateRange.All) }
+    var showExternalImportDialog by remember { mutableStateOf(false) }
 
     var showExportPasswordDialog by remember { mutableStateOf(false) }
     var exportIsDriveShare by remember { mutableStateOf(true) }
@@ -1208,6 +1221,61 @@ fun SettingsScreen(
                     Text("Export CSV", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+
+            // Distinct from Restore from Backup: safe merge importer for other diary apps
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = accent.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { showExternalImportDialog = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.MoveToInbox,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Import from Other Apps",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Daylio, Day One, Journey, Diarium, CSV/MD",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = "Open importer",
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
 
         // 5. Customizable Moods Manager
@@ -1655,6 +1723,21 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        )
+    }
+
+    if (showExternalImportDialog) {
+        ExternalImportDialog(
+            onStageImport = onStageExternalImport,
+            onCommitImport = onCommitExternalImport,
+            onDismiss = { showExternalImportDialog = false },
+            onCompleted = { summary ->
+                val parts = mutableListOf("${summary.importedEntries} imported")
+                if (summary.skippedDuplicates > 0) parts.add("${summary.skippedDuplicates} skipped")
+                if (summary.attachedPhotos > 0) parts.add("${summary.attachedPhotos} photos")
+                if (summary.attachedAudio > 0) parts.add("${summary.attachedAudio} audio")
+                showFeedback("Imported from ${summary.source.label}: ${parts.joinToString(", ")}")
             }
         )
     }

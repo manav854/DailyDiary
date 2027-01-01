@@ -51,64 +51,84 @@ object PhotoStorageManager {
             runCatching {
                 val appContext = context.applicationContext
                 val dir = getPhotosDir(appContext)
-                val fileName = "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
-                val destFile = File(dir, fileName)
-                val tmpFile = File(dir, "$fileName.tmp")
-
-                // Copy stream to temp file first so we can decode bounds & EXIF safely
-                appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        input.copyTo(output)
-                    }
-                } ?: error("Unable to open selected image")
-
-                val orientation = runCatching {
-                    ExifInterface(tmpFile.absolutePath).getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL
-                    )
-                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-
-                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(tmpFile.absolutePath, boundsOpts)
-                if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
-                    tmpFile.delete()
-                    error("Selected file is not a valid image")
+                val tmpFile = File(dir, "pick_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.tmp")
+                try {
+                    appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+                        FileOutputStream(tmpFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: error("Unable to open selected image")
+                    compressFileToPhoto(tmpFile, dir)
+                } finally {
+                    if (tmpFile.exists()) tmpFile.delete()
                 }
-
-                val sampleSize = calculateInSampleSize(
-                    boundsOpts.outWidth,
-                    boundsOpts.outHeight,
-                    MAX_DIMENSION_PX,
-                    MAX_DIMENSION_PX
-                )
-                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                val rawBitmap = BitmapFactory.decodeFile(tmpFile.absolutePath, decodeOpts)
-                    ?: run {
-                        tmpFile.delete()
-                        error("Unable to decode image")
-                    }
-
-                val rotated = applyExifOrientation(rawBitmap, orientation)
-                val scaled = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
-
-                val destTmp = File(dir, "$fileName.out.tmp")
-                FileOutputStream(destTmp).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                    out.flush()
-                }
-                if (scaled !== rotated && !rotated.isRecycled) rotated.recycle()
-                if (rotated !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
-                if (!scaled.isRecycled) scaled.recycle()
-                tmpFile.delete()
-                if (!destTmp.renameTo(destFile)) {
-                    destTmp.copyTo(destFile, overwrite = true)
-                    destTmp.delete()
-                }
-
-                fileName
             }
         }
+
+    /**
+     * EXIF-rotates, resizes (max 1600px), and compresses (JPEG 80%) an existing local image file
+     * into app-private `filesDir/media/photos/`, returning the relative filename.
+     */
+    suspend fun saveCompressedPhotoFromFile(context: Context, sourceFile: File): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!sourceFile.isFile || sourceFile.length() <= 0L) {
+                    error("Image file is missing or empty")
+                }
+                val dir = getPhotosDir(context.applicationContext)
+                compressFileToPhoto(sourceFile, dir)
+            }
+        }
+
+    private fun compressFileToPhoto(sourceFile: File, dir: File): String {
+        val fileName = "photo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
+        val destFile = File(dir, fileName)
+
+        val orientation = runCatching {
+            ExifInterface(sourceFile.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+            error("Selected file is not a valid image")
+        }
+
+        val sampleSize = calculateInSampleSize(
+            boundsOpts.outWidth,
+            boundsOpts.outHeight,
+            MAX_DIMENSION_PX,
+            MAX_DIMENSION_PX
+        )
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val rawBitmap = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts)
+            ?: error("Unable to decode image")
+
+        val rotated = applyExifOrientation(rawBitmap, orientation)
+        val scaled = scaleDownIfNeeded(rotated, MAX_DIMENSION_PX)
+
+        val destTmp = File(dir, "$fileName.out.tmp")
+        try {
+            FileOutputStream(destTmp).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                out.flush()
+            }
+            if (!destTmp.renameTo(destFile)) {
+                destTmp.copyTo(destFile, overwrite = true)
+                destTmp.delete()
+            }
+        } finally {
+            if (scaled !== rotated && !rotated.isRecycled) rotated.recycle()
+            if (rotated !== rawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
+            if (!scaled.isRecycled) scaled.recycle()
+            if (destTmp.exists()) destTmp.delete()
+        }
+
+        return fileName
+    }
 
     suspend fun loadBitmap(context: Context, fileName: String, maxSizePx: Int = 512): ImageBitmap? =
         withContext(Dispatchers.IO) {

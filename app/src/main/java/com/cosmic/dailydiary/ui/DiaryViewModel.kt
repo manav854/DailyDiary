@@ -21,6 +21,11 @@ import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.ExportDateRange
 import com.cosmic.dailydiary.data.ExportManager
 import com.cosmic.dailydiary.data.ExportRangeHelper
+import com.cosmic.dailydiary.data.ExternalDiaryImporter
+import com.cosmic.dailydiary.data.ExternalImportPreview
+import com.cosmic.dailydiary.data.ExternalImportProgress
+import com.cosmic.dailydiary.data.ExternalImportSource
+import com.cosmic.dailydiary.data.ExternalImportSummary
 import com.cosmic.dailydiary.data.GoalEntity
 import com.cosmic.dailydiary.data.GoalPeriod
 import com.cosmic.dailydiary.data.MediaFileUtils
@@ -31,6 +36,7 @@ import com.cosmic.dailydiary.data.OnThisDayMemory
 import com.cosmic.dailydiary.data.PhotoStorageManager
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ReminderEntity
+import com.cosmic.dailydiary.data.StagedExternalImport
 import com.cosmic.dailydiary.data.TagUtils
 import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.data.TrashCleanupHelper
@@ -274,6 +280,7 @@ class DiaryViewModel(
             migrateLegacyReminderIfNeeded()
             withContext(ioDispatcher) {
                 BackupManager.cleanupStalePendingRestores(appContext)
+                ExternalDiaryImporter.cleanupStaleStagingDirs(appContext)
                 runCatching { purgeExpiredTrashInternal(System.currentTimeMillis()) }
             }
             if (preferences.smartReminderEnabled) {
@@ -1332,6 +1339,142 @@ class DiaryViewModel(
         }
         val result = applyRestoreBundle(BackupRestoreBundle(payload = payload))
         result.insertedEntryCount to result.activityCount
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
+    }
+
+    suspend fun stageExternalImport(
+        inputStream: InputStream,
+        fileName: String,
+        requestedSource: ExternalImportSource = ExternalImportSource.AUTO
+    ): Result<StagedExternalImport> = runCatching {
+        withContext(ioDispatcher) {
+            val existing = dao.getAllEntriesIncludingTrashOnce()
+            ExternalDiaryImporter.stageFromStream(
+                context = appContext,
+                inputStream = inputStream,
+                fileName = fileName,
+                requestedSource = requestedSource,
+                existingEntries = existing
+            )
+        }
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
+    }
+
+    suspend fun commitExternalImport(
+        staged: StagedExternalImport,
+        skipDuplicates: Boolean = true,
+        onProgress: (ExternalImportProgress) -> Unit = {}
+    ): Result<ExternalImportSummary> = runCatching {
+        withContext(ioDispatcher) {
+            val preview = staged.preview
+            val records = preview.records
+            val existing = dao.getAllEntriesIncludingTrashOnce()
+            val duplicateIndices = ExternalDiaryImporter.findDuplicateIndices(records, existing)
+            val totalToProcess = if (skipDuplicates) {
+                (records.size - duplicateIndices.size).coerceAtLeast(0)
+            } else {
+                records.size
+            }
+
+            val entriesToInsert = mutableListOf<DiaryEntry>()
+            val newlyCreatedMedia = mutableListOf<java.io.File>()
+            var skippedCount = 0
+            var attachedPhotos = 0
+            var attachedAudio = 0
+            var failedMedia = 0
+            var processed = 0
+
+            try {
+                records.forEachIndexed { index, record ->
+                    if (skipDuplicates && index in duplicateIndices) {
+                        skippedCount++
+                        return@forEachIndexed
+                    }
+
+                    val savedPhotoNames = mutableListOf<String>()
+                    record.photoRefs.take(MediaFileUtils.MAX_PHOTOS_PER_ENTRY).forEach { ref ->
+                        val stagedFile = staged.stagedPhotosByRef[ref] ?: return@forEach
+                        val photoRes = PhotoStorageManager.saveCompressedPhotoFromFile(appContext, stagedFile)
+                        photoRes.onSuccess { fileName ->
+                            savedPhotoNames.add(fileName)
+                            newlyCreatedMedia.add(java.io.File(PhotoStorageManager.getPhotosDir(appContext), fileName))
+                            attachedPhotos++
+                        }.onFailure {
+                            failedMedia++
+                        }
+                    }
+
+                    var savedAudioName = ""
+                    var savedAudioDuration = record.audioDurationMs
+                    record.audioRef?.let { ref ->
+                        val stagedAudio = staged.stagedAudioByRef[ref] ?: return@let
+                        val ext = stagedAudio.extension.ifBlank { "m4a" }
+                        val audioRes = AudioMemoManager.saveImportedAudioFile(
+                            context = appContext,
+                            sourceFile = stagedAudio,
+                            extensionHint = ext,
+                            fallbackDurationMs = record.audioDurationMs
+                        )
+                        audioRes.onSuccess { memo ->
+                            savedAudioName = memo.fileName
+                            savedAudioDuration = memo.durationMs
+                            newlyCreatedMedia.add(java.io.File(AudioMemoManager.getAudioDir(appContext), memo.fileName))
+                            attachedAudio++
+                        }.onFailure {
+                            failedMedia++
+                        }
+                    }
+
+                    entriesToInsert.add(
+                        record.toDiaryEntry(
+                            photoPaths = savedPhotoNames,
+                            audioMemoPath = savedAudioName,
+                            audioDurationMs = savedAudioDuration
+                        )
+                    )
+                    processed++
+                    onProgress(
+                        ExternalImportProgress(
+                            processed = processed,
+                            total = totalToProcess.coerceAtLeast(1),
+                            message = if (record.photoRefs.isNotEmpty()) {
+                                "Importing entries & compressing photos…"
+                            } else {
+                                "Importing entries…"
+                            }
+                        )
+                    )
+                }
+
+                // Merge-only: never wipes or replaces existing entries
+                if (entriesToInsert.isNotEmpty()) {
+                    runInTransaction {
+                        dao.insertAllEntries(entriesToInsert)
+                    }
+                }
+            } catch (e: Exception) {
+                newlyCreatedMedia.forEach { file ->
+                    runCatching { if (file.exists()) file.delete() }
+                }
+                throw e
+            }
+
+            if (preferences.autoBackupEnabled && entriesToInsert.isNotEmpty()) {
+                performAutoBackupInternal()
+            }
+            refreshWidget()
+
+            ExternalImportSummary(
+                source = preview.detectedSource,
+                importedEntries = entriesToInsert.size,
+                skippedDuplicates = skippedCount,
+                attachedPhotos = attachedPhotos,
+                attachedAudio = attachedAudio,
+                failedMedia = failedMedia
+            )
+        }
     }.onFailure { error ->
         if (error is CancellationException) throw error
     }

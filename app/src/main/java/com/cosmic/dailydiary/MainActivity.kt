@@ -404,6 +404,8 @@ private fun CosmicDiaryRoot(
                         onCreateBackupZipShareUri = { passphrase -> viewModel.createShareableBackupZipUri(passphrase) },
                         onImportJson = { json -> viewModel.importBackupJson(json) },
                         onImportBackupStream = { stream, passphrase -> viewModel.importBackupFromStream(stream, passphrase) },
+                        onStageExternalImport = { stream, fileName, source -> viewModel.stageExternalImport(stream, fileName, source) },
+                        onCommitExternalImport = { staged, skipDupes, onProgress -> viewModel.commitExternalImport(staged, skipDupes, onProgress) },
                         onExportCsv = { viewModel.exportCsv() },
                         onExportMarkdown = { range: ExportDateRange -> viewModel.exportMarkdown(range) },
                         onWritePdf = { stream, range: ExportDateRange -> viewModel.writePdfReport(stream, range) },

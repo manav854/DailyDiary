@@ -534,4 +534,65 @@ class DiaryViewModelTest {
         assertFalse(vm.screenPrivacyEnabled.value)
         assertFalse(prefs.screenPrivacyEnabled)
     }
+
+    @Test
+    fun externalDiaryImport_mergesWithoutOverwritingAndRespectsSkipDuplicates() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
+        val existing = DiaryEntry(
+            date = "2026-12-30",
+            moodLevel = 4,
+            activitiesCsv = "SLEEP",
+            prompt = "Keep me!",
+            note = "Existing diary note",
+            createdAt = 100L
+        )
+        dao.upsertEntry(existing)
+
+        val csv = """
+            full_date,date,weekday,time,mood,activities,note_title,note
+            2026-12-30,Dec 30,Wednesday,10:00,good,walk,,existing   diary note
+            2026-12-31,Dec 31,Thursday,21:00,rad,music | friends,NYE,Countdown fun!
+        """.trimIndent()
+
+        val staged1 = vm.stageExternalImport(
+            inputStream = java.io.ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)),
+            fileName = "daylio.csv"
+        ).getOrThrow()
+        try {
+            assertEquals(com.cosmic.dailydiary.data.ExternalImportSource.DAYLIO, staged1.preview.detectedSource)
+            assertEquals(2, staged1.preview.entryCount)
+            assertEquals(1, staged1.preview.duplicateCount)
+
+            val progresses = mutableListOf<Float>()
+            val summary = vm.commitExternalImport(staged1, skipDuplicates = true) { p ->
+                progresses.add(p.fraction)
+            }.getOrThrow()
+            assertEquals(1, summary.importedEntries)
+            assertEquals(1, summary.skippedDuplicates)
+            assertEquals(1f, progresses.last(), 0.001f)
+        } finally {
+            staged1.close()
+        }
+
+        // Existing entry must remain untouched and merged alongside the new NYE entry
+        val afterSkip = dao.getAllEntriesOnce()
+        assertEquals(2, afterSkip.size)
+        assertTrue(afterSkip.any { it.note == "Existing diary note" && it.prompt == "Keep me!" && it.activitiesCsv == "SLEEP" })
+        assertTrue(afterSkip.any { it.note == "NYE\n\nCountdown fun!" && it.tagsCsv == "music,friends" })
+
+        // Re-import with skipDuplicates = false -> keeps duplicates (adds 2 more)
+        val staged2 = vm.stageExternalImport(
+            inputStream = java.io.ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)),
+            fileName = "daylio.csv"
+        ).getOrThrow()
+        try {
+            assertEquals(2, staged2.preview.duplicateCount)
+            val summaryKeep = vm.commitExternalImport(staged2, skipDuplicates = false).getOrThrow()
+            assertEquals(2, summaryKeep.importedEntries)
+            assertEquals(0, summaryKeep.skippedDuplicates)
+        } finally {
+            staged2.close()
+        }
+        assertEquals(4, dao.getAllEntriesOnce().size)
+    }
 }
