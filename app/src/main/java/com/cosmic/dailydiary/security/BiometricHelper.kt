@@ -23,7 +23,8 @@ object BiometricHelper {
         subtitle: String = "Confirm your identity to view your journal",
         negativeButtonText: String = "Use PIN",
         onSuccess: () -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        onAuthFailed: () -> Unit = {}
     ) {
         val executor = ContextCompat.getMainExecutor(activity)
         val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -39,7 +40,7 @@ object BiometricHelper {
 
             override fun onAuthenticationFailed() {
                 super.onAuthenticationFailed()
-                // System prompt stays open and allows retry; no-op
+                onAuthFailed()
             }
         }
 

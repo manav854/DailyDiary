@@ -61,11 +61,14 @@ import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.LocalPhotoThumbnail
 import com.cosmic.dailydiary.ui.components.PhotoViewerDialog
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.DestructiveRed
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.readableColor
+import androidx.compose.ui.platform.LocalView
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -80,6 +83,8 @@ fun TrashScreen(
     bottomContentPadding: Dp = 32.dp,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val palette = LocalDiaryPalette.current
     val accent = LocalAccentColor.current
     val moodMap = remember(moods) { moods.associateBy { it.key } }
@@ -348,7 +353,10 @@ fun TrashScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = { onRestore(entry) },
+                            onClick = {
+                                feedback.play(FeedbackEvent.SAVE_CHIME, view)
+                                onRestore(entry)
+                            },
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accent,
@@ -394,6 +402,7 @@ fun TrashScreen(
                 Button(
                     onClick = {
                         pendingPermanentDelete = null
+                        feedback.play(FeedbackEvent.DELETE, view)
                         onDeletePermanently(target)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DestructiveRed, contentColor = Color.White)
@@ -421,6 +430,7 @@ fun TrashScreen(
                 Button(
                     onClick = {
                         confirmEmptyTrash = false
+                        feedback.play(FeedbackEvent.DELETE, view)
                         onEmptyTrash()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DestructiveRed, contentColor = Color.White)

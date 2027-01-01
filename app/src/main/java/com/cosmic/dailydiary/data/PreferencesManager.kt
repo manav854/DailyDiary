@@ -81,6 +81,14 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean(KEY_SCREEN_PRIVACY_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_SCREEN_PRIVACY_ENABLED, value).apply()
 
+    var hapticsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HAPTICS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, value).apply()
+
+    var soundEffectsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SOUND_EFFECTS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_SOUND_EFFECTS_ENABLED, value).apply()
+
     var reminderEnabled: Boolean
         get() = prefs.getBoolean(KEY_REMINDER_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_REMINDER_ENABLED, value).apply()
@@ -194,6 +202,8 @@ class PreferencesManager(context: Context) {
         private const val KEY_LEGACY_REMINDER_MIGRATED = "legacy_reminder_migrated"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
         private const val KEY_SCREEN_PRIVACY_ENABLED = "screen_privacy_enabled"
+        private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        private const val KEY_SOUND_EFFECTS_ENABLED = "sound_effects_enabled"
         private const val KEY_REMINDER_ENABLED = "reminder_enabled"
         private const val KEY_REMINDER_HOUR = "reminder_hour"
         private const val KEY_REMINDER_MINUTE = "reminder_minute"

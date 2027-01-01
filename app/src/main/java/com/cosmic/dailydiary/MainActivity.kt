@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -57,6 +59,9 @@ import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.components.GlassFloatingNavBar
 import com.cosmic.dailydiary.ui.components.UpdateAvailableDialog
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.FeedbackManager
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.screens.CalendarScreen
 import com.cosmic.dailydiary.ui.screens.GoalsScreen
 import com.cosmic.dailydiary.ui.screens.PinLockScreen
@@ -118,6 +123,22 @@ class MainActivity : FragmentActivity() {
             val themeMode by vm.themeMode.collectAsState()
             val biometricEnabled by vm.biometricEnabled.collectAsState()
             val screenPrivacyEnabled by vm.screenPrivacyEnabled.collectAsState()
+            val hapticsEnabled by vm.hapticsEnabled.collectAsState()
+            val soundEffectsEnabled by vm.soundEffectsEnabled.collectAsState()
+
+            val feedbackManager = remember(app.applicationContext) {
+                FeedbackManager(
+                    context = app.applicationContext,
+                    initialHapticsEnabled = prefs.hapticsEnabled,
+                    initialSoundEffectsEnabled = prefs.soundEffectsEnabled
+                )
+            }
+            LaunchedEffect(hapticsEnabled, soundEffectsEnabled) {
+                feedbackManager.updatePreferences(hapticsEnabled, soundEffectsEnabled)
+            }
+            DisposableEffect(feedbackManager) {
+                onDispose { feedbackManager.release() }
+            }
 
             LaunchedEffect(screenPrivacyEnabled) {
                 applyScreenPrivacy(screenPrivacyEnabled)
@@ -129,75 +150,83 @@ class MainActivity : FragmentActivity() {
             val moodAccent = selectedMoodEntity?.let { Color(it.colorHex) } ?: composer.selectedMood?.color
             val moodSecondary = selectedMoodEntity?.let { Color(it.secondaryColorHex) } ?: composer.selectedMood?.secondaryColor
 
-            CosmicDiaryTheme(
-                themeStyle = themeStyle,
-                themeMode = themeMode,
-                moodAccentColor = moodAccent,
-                moodSecondaryColor = moodSecondary
-            ) {
-                val isDark = LocalIsDarkTheme.current
-                LaunchedEffect(isDark) {
-                    val barStyle = if (isDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            CompositionLocalProvider(LocalFeedbackManager provides feedbackManager) {
+                CosmicDiaryTheme(
+                    themeStyle = themeStyle,
+                    themeMode = themeMode,
+                    moodAccentColor = moodAccent,
+                    moodSecondaryColor = moodSecondary
+                ) {
+                    val isDark = LocalIsDarkTheme.current
+                    LaunchedEffect(isDark) {
+                        val barStyle = if (isDark) {
+                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                        }
+                        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                     }
-                    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
-                }
 
-                // Delete old cached update APKs on startup
-                LaunchedEffect(Unit) {
-                    withContext(Dispatchers.IO) {
-                        UpdateChecker.cleanupOldUpdates(applicationContext)
-                    }
-                }
-
-                // Silent once-per-launch update check (never crashes or shows error toast if offline)
-                var hasAutoCheckedUpdate by rememberSaveable { mutableStateOf(false) }
-                var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
-                LaunchedEffect(Unit) {
-                    if (!hasAutoCheckedUpdate) {
-                        hasAutoCheckedUpdate = true
-                        val result = runCatching { UpdateChecker.checkForUpdates() }.getOrNull()
-                        if (result is UpdateCheckResult.UpdateAvailable) {
-                            availableUpdate = result.info
+                    // Delete old cached update APKs on startup
+                    LaunchedEffect(Unit) {
+                        withContext(Dispatchers.IO) {
+                            UpdateChecker.cleanupOldUpdates(applicationContext)
                         }
                     }
-                }
 
-                val hasPin = prefs.pinEnabled && prefs.hasPin()
-                val useBiometric = biometricEnabled && BiometricHelper.canAuthenticate(this@MainActivity)
-                var isUnlocked by rememberSaveable {
-                    mutableStateOf(!(hasPin || useBiometric))
-                }
-                if (!isUnlocked) {
-                    PinLockScreen(
-                        hasPin = hasPin,
-                        biometricEnabled = useBiometric,
-                        onTriggerBiometric = if (useBiometric) {
-                            {
-                                BiometricHelper.showPrompt(
-                                    activity = this@MainActivity,
-                                    negativeButtonText = if (hasPin) "Use PIN" else "Cancel",
-                                    onSuccess = { isUnlocked = true },
-                                    onError = { /* User stays on lock screen to retry or enter PIN */ }
-                                )
+                    // Silent once-per-launch update check (never crashes or shows error toast if offline)
+                    var hasAutoCheckedUpdate by rememberSaveable { mutableStateOf(false) }
+                    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+                    LaunchedEffect(Unit) {
+                        if (!hasAutoCheckedUpdate) {
+                            hasAutoCheckedUpdate = true
+                            val result = runCatching { UpdateChecker.checkForUpdates() }.getOrNull()
+                            if (result is UpdateCheckResult.UpdateAvailable) {
+                                availableUpdate = result.info
                             }
-                        } else null,
-                        onVerify = { input -> prefs.verifyPin(input) },
-                        onUnlocked = { isUnlocked = true }
-                    )
-                } else {
-                    CosmicDiaryRoot(
-                        viewModel = vm,
-                        preferences = prefs,
-                        openTodayTrigger = openTodayTrigger
-                    )
-                    availableUpdate?.let { info ->
-                        UpdateAvailableDialog(
-                            info = info,
-                            onDismiss = { availableUpdate = null }
+                        }
+                    }
+
+                    val hasPin = prefs.pinEnabled && prefs.hasPin()
+                    val useBiometric = biometricEnabled && BiometricHelper.canAuthenticate(this@MainActivity)
+                    var isUnlocked by rememberSaveable {
+                        mutableStateOf(!(hasPin || useBiometric))
+                    }
+                    if (!isUnlocked) {
+                        PinLockScreen(
+                            hasPin = hasPin,
+                            biometricEnabled = useBiometric,
+                            onTriggerBiometric = if (useBiometric) {
+                                {
+                                    BiometricHelper.showPrompt(
+                                        activity = this@MainActivity,
+                                        negativeButtonText = if (hasPin) "Use PIN" else "Cancel",
+                                        onSuccess = {
+                                            feedbackManager.play(FeedbackEvent.SAVE_CHIME, window.decorView)
+                                            isUnlocked = true
+                                        },
+                                        onError = { /* User stays on lock screen to retry or enter PIN */ },
+                                        onAuthFailed = {
+                                            feedbackManager.play(FeedbackEvent.ERROR, window.decorView)
+                                        }
+                                    )
+                                }
+                            } else null,
+                            onVerify = { input -> prefs.verifyPin(input) },
+                            onUnlocked = { isUnlocked = true }
                         )
+                    } else {
+                        CosmicDiaryRoot(
+                            viewModel = vm,
+                            preferences = prefs,
+                            openTodayTrigger = openTodayTrigger
+                        )
+                        availableUpdate?.let { info ->
+                            UpdateAvailableDialog(
+                                info = info,
+                                onDismiss = { availableUpdate = null }
+                            )
+                        }
                     }
                 }
             }
@@ -242,6 +271,8 @@ private fun CosmicDiaryRoot(
     val themeMode by viewModel.themeMode.collectAsState()
     val biometricEnabled by viewModel.biometricEnabled.collectAsState()
     val screenPrivacyEnabled by viewModel.screenPrivacyEnabled.collectAsState()
+    val hapticsEnabled by viewModel.hapticsEnabled.collectAsState()
+    val soundEffectsEnabled by viewModel.soundEffectsEnabled.collectAsState()
     val backupStatus by viewModel.backupStatus.collectAsState()
 
     val today = rememberCurrentDate()
@@ -374,12 +405,16 @@ private fun CosmicDiaryRoot(
                         themeMode = themeMode,
                         biometricEnabled = biometricEnabled,
                         screenPrivacyEnabled = screenPrivacyEnabled,
+                        hapticsEnabled = hapticsEnabled,
+                        soundEffectsEnabled = soundEffectsEnabled,
                         trashedCount = trashedEntries.size,
                         backupStatus = backupStatus,
                         onThemeStyleChange = viewModel::setThemeStyle,
                         onThemeModeChange = viewModel::setThemeMode,
                         onBiometricChange = viewModel::setBiometricEnabled,
                         onScreenPrivacyChange = viewModel::setScreenPrivacyEnabled,
+                        onHapticsChange = viewModel::setHapticsEnabled,
+                        onSoundEffectsChange = viewModel::setSoundEffectsEnabled,
                         onOpenTrash = { navController.navigate(TRASH_ROUTE) },
                         onRefreshWidget = viewModel::refreshWidget,
                         onSmartReminderEnabledChange = viewModel::setSmartReminderEnabled,

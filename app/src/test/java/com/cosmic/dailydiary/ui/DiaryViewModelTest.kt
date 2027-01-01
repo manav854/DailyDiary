@@ -595,4 +595,25 @@ class DiaryViewModelTest {
         }
         assertEquals(4, dao.getAllEntriesOnce().size)
     }
+
+    @Test
+    fun feedbackToggles_defaultTrueAndPersistInPreferencesAndStateFlows() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
+        assertTrue(vm.hapticsEnabled.value)
+        assertTrue(vm.soundEffectsEnabled.value)
+        assertTrue(prefs.hapticsEnabled)
+        assertTrue(prefs.soundEffectsEnabled)
+
+        vm.setHapticsEnabled(false)
+        vm.setSoundEffectsEnabled(false)
+        assertFalse(vm.hapticsEnabled.value)
+        assertFalse(vm.soundEffectsEnabled.value)
+        assertFalse(prefs.hapticsEnabled)
+        assertFalse(prefs.soundEffectsEnabled)
+
+        vm.setHapticsEnabled(true)
+        vm.setSoundEffectsEnabled(true)
+        assertTrue(vm.hapticsEnabled.value)
+        assertTrue(vm.soundEffectsEnabled.value)
+    }
 }

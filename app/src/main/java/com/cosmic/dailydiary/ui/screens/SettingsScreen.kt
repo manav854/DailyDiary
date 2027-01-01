@@ -73,8 +73,10 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -111,6 +113,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -163,6 +166,8 @@ import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.MoodEditorDialog
 import com.cosmic.dailydiary.ui.components.UpdateAvailableDialog
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.AmoledBackground
 import com.cosmic.dailydiary.ui.theme.CreamBackground
 import com.cosmic.dailydiary.ui.theme.CreamTerracotta
@@ -225,12 +230,16 @@ fun SettingsScreen(
     themeMode: ThemeMode,
     biometricEnabled: Boolean,
     screenPrivacyEnabled: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    soundEffectsEnabled: Boolean = true,
     trashedCount: Int = 0,
     backupStatus: BackupStatus,
     onThemeStyleChange: (AppThemeStyle) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onBiometricChange: (Boolean) -> Unit,
     onScreenPrivacyChange: (Boolean) -> Unit = {},
+    onHapticsChange: (Boolean) -> Unit = {},
+    onSoundEffectsChange: (Boolean) -> Unit = {},
     onOpenTrash: () -> Unit = {},
     onRefreshWidget: () -> Unit = {},
     onSmartReminderEnabledChange: (Boolean) -> Unit = {},
@@ -273,6 +282,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val scope = rememberCoroutineScope()
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
@@ -324,6 +335,9 @@ fun SettingsScreen(
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
 
     fun showFeedback(message: String, isError: Boolean = false) {
+        if (isError) {
+            feedback.play(FeedbackEvent.ERROR, view)
+        }
         banner = SettingsBanner(message, isError = isError)
         Toast.makeText(
             context,
@@ -333,6 +347,7 @@ fun SettingsScreen(
     }
 
     fun showRestoreSuccess(summary: DiaryViewModel.RestoreSummary) {
+        feedback.play(FeedbackEvent.SAVE_CHIME, view)
         val parts = mutableListOf(
             "${summary.insertedEntryCount} new entries",
             "${summary.activityCount} activities"
@@ -357,6 +372,7 @@ fun SettingsScreen(
     }
 
     fun showDetailedError(title: String, prefix: String, error: Throwable) {
+        feedback.play(FeedbackEvent.ERROR, view)
         banner = SettingsBanner(friendlyError(prefix, error), isError = true)
         backupErrorInfo = BackupErrorInfo(
             title = title,
@@ -421,6 +437,7 @@ fun SettingsScreen(
                 }
             }.onSuccess {
                 onExternalBackupSaved()
+                feedback.play(FeedbackEvent.SAVE_CHIME, view)
                 val isDrive = uri.authority?.contains("docs", ignoreCase = true) == true
                 val label = if (!passphrase.isNullOrEmpty()) "Encrypted backup (.ddbackup)" else "ZIP backup (with media)"
                 showFeedback(
@@ -515,6 +532,7 @@ fun SettingsScreen(
                     }
                 }
             }.onSuccess {
+                feedback.play(FeedbackEvent.SAVE_CHIME, view)
                 showFeedback("CSV exported successfully!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -542,6 +560,7 @@ fun SettingsScreen(
                     }
                 }
             }.onSuccess {
+                feedback.play(FeedbackEvent.SAVE_CHIME, view)
                 showFeedback("Markdown journal exported (${ExportRangeHelper.describe(selectedRange)})!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -564,6 +583,7 @@ fun SettingsScreen(
                     stream.use { out -> onWritePdf(out, selectedRange) }
                 }
             }.onSuccess {
+                feedback.play(FeedbackEvent.SAVE_CHIME, view)
                 showFeedback("PDF journal exported (${ExportRangeHelper.describe(selectedRange)})!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -691,6 +711,105 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // 1b. Haptic Feedback & Procedural Sound Effects
+        GlassCard(shape = RoundedCornerShape(26.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Vibration, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                }
+                Column {
+                    Text("Feel & Sound", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    Text("Subtle tactile haptics and soft UI sounds", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Vibration,
+                        contentDescription = null,
+                        tint = if (hapticsEnabled) accent else palette.textMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text("Haptic Feedback", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Text("Gentle motor ticks on moods, tags, and actions", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    }
+                }
+                Switch(
+                    checked = hapticsEnabled,
+                    onCheckedChange = { enabled ->
+                        onHapticsChange(enabled)
+                        if (enabled) {
+                            feedback.previewHaptics(view)
+                        }
+                        banner = SettingsBanner(if (enabled) "Haptic feedback enabled" else "Haptic feedback off")
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.glassChipFill
+                    )
+                )
+            }
+
+            HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.6f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.VolumeUp,
+                        contentDescription = null,
+                        tint = if (soundEffectsEnabled) accent else palette.textMuted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text("Sound Effects", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Text("Soft warm clicks & chimes · Mutes in Silent/Vibrate", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    }
+                }
+                Switch(
+                    checked = soundEffectsEnabled,
+                    onCheckedChange = { enabled ->
+                        onSoundEffectsChange(enabled)
+                        if (enabled) {
+                            feedback.previewSound()
+                        }
+                        banner = SettingsBanner(if (enabled) "Sound effects enabled" else "Sound effects off")
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.glassChipFill
+                    )
+                )
             }
         }
 
@@ -1105,6 +1224,7 @@ fun SettingsScreen(
                         scope.launch {
                             onRestoreLocalBackup()
                                 .onSuccess { (entryCount, activityCount) ->
+                                    feedback.play(FeedbackEvent.SAVE_CHIME, view)
                                     showFeedback(
                                         if (entryCount == 0) "Everything is already up to date!"
                                         else "Restored $entryCount entries & $activityCount activities!"
@@ -1716,6 +1836,7 @@ fun SettingsScreen(
                         if (err is CancellationException) throw err
                         isUnlockingBackup = false
                         if (err is WrongBackupPasswordException) {
+                            feedback.play(FeedbackEvent.ERROR, view)
                             encryptedRestoreError = err.message ?: "Incorrect password — please try again."
                         } else {
                             clearPendingEncryptedRestore()

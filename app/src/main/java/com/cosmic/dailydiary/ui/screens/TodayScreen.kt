@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
-import android.view.HapticFeedbackConstants
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.FeedbackPolicy
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -197,6 +199,7 @@ fun TodayScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val accent = LocalAccentColor.current
@@ -218,6 +221,7 @@ fun TodayScreen(
     var mediaError by remember { mutableStateOf<String?>(null) }
     var isSavingPhotos by remember { mutableStateOf(false) }
     var isRecordingAudio by remember { mutableStateOf(false) }
+    var isStartingRecording by remember { mutableStateOf(false) }
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     var recordingStartedAtMs by remember { mutableLongStateOf(0L) }
     var collapsedCategories by remember { mutableStateOf<Set<ActivityCategory>>(emptySet()) }
@@ -237,36 +241,57 @@ fun TodayScreen(
         recordingStartedAtMs = 0L
         if (discard) {
             memoRecorder.cancel()
+            feedback.play(FeedbackEvent.DELETE, view)
             return
         }
         memoRecorder.stop()
             .onSuccess { recorded ->
                 mediaError = null
+                feedback.play(FeedbackEvent.RECORD_STOP, view)
                 onSetAudioMemo(recorded.fileName, recorded.durationMs)
             }
             .onFailure { err ->
+                feedback.play(FeedbackEvent.ERROR, view)
                 mediaError = err.localizedMessage ?: "Could not save audio memo"
             }
     }
 
     fun startAudioRecordingNow() {
+        if (isRecordingAudio || isStartingRecording) return
+        isStartingRecording = true
         mediaError = null
-        memoRecorder.start(
-            onMaxDurationReached = {
-                view.post {
-                    if (isRecordingAudio) {
-                        finishAudioRecording(discard = false)
-                        mediaError = "Reached max memo length (${MediaFileUtils.formatDurationMs(AudioMemoManager.MAX_DURATION_MS)})"
-                    }
+        val guardDelayMs = FeedbackPolicy.recordStartGuardDelayMs(
+            willPlaySound = feedback.willPlaySoundNow(),
+            willPlayHaptic = feedback.hapticsEnabled
+        )
+        // Finish RECORD_START sound before MediaRecorder.start() so it never leaks into the audio memo
+        feedback.play(FeedbackEvent.RECORD_START, view)
+        scope.launch {
+            try {
+                if (guardDelayMs > 0L) {
+                    delay(guardDelayMs)
                 }
+                memoRecorder.start(
+                    onMaxDurationReached = {
+                        view.post {
+                            if (isRecordingAudio) {
+                                finishAudioRecording(discard = false)
+                                mediaError = "Reached max memo length (${MediaFileUtils.formatDurationMs(AudioMemoManager.MAX_DURATION_MS)})"
+                            }
+                        }
+                    }
+                ).onSuccess {
+                    recordingStartedAtMs = System.currentTimeMillis()
+                    recordingElapsedMs = 0L
+                    isRecordingAudio = true
+                }.onFailure { err ->
+                    isRecordingAudio = false
+                    feedback.play(FeedbackEvent.ERROR, view)
+                    mediaError = err.localizedMessage ?: "Microphone recording failed"
+                }
+            } finally {
+                isStartingRecording = false
             }
-        ).onSuccess {
-            recordingStartedAtMs = System.currentTimeMillis()
-            recordingElapsedMs = 0L
-            isRecordingAudio = true
-        }.onFailure { err ->
-            isRecordingAudio = false
-            mediaError = err.localizedMessage ?: "Microphone recording failed"
         }
     }
 
@@ -402,6 +427,20 @@ fun TodayScreen(
     val isSaveBannerError = state.savedBannerMessage?.let {
         it.contains("failed", ignoreCase = true) || it.contains("no longer exists", ignoreCase = true)
     } == true
+
+    var lastBannerPlayed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.savedBannerMessage) {
+        val msg = state.savedBannerMessage
+        if (msg == null) {
+            lastBannerPlayed = null
+        } else if (msg != lastBannerPlayed) {
+            lastBannerPlayed = msg
+            feedback.play(
+                if (isSaveBannerError) FeedbackEvent.ERROR else FeedbackEvent.SAVE_CHIME,
+                view
+            )
+        }
+    }
 
     Column(
         modifier = modifier
@@ -598,7 +637,7 @@ fun TodayScreen(
                         .scale(scale)
                         .clip(RoundedCornerShape(16.dp))
                         .clickable {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            feedback.play(FeedbackEvent.TAP, view)
                             onSelectMoodEntity(moodEntity)
                         }
                         .padding(vertical = 4.dp, horizontal = 2.dp)
@@ -714,7 +753,7 @@ fun TodayScreen(
                     )
                     GlassPillSurface(
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            feedback.play(FeedbackEvent.TAP, view)
                             shuffleRotationTarget += 180f
                             onShufflePrompt()
                         }
@@ -976,7 +1015,7 @@ fun TodayScreen(
                     FilterChip(
                         selected = selected,
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            feedback.play(FeedbackEvent.TAP, view)
                             if (template == WritingTemplate.KURZGESAGT || state.note.isBlank()) {
                                 onApplyTemplate(template, false)
                             } else {
@@ -1190,7 +1229,7 @@ fun TodayScreen(
                         FilterChip(
                             selected = selected,
                             onClick = {
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                feedback.play(FeedbackEvent.TAP, view)
                                 onToggleTag(suggestion)
                             },
                             label = {
@@ -1286,7 +1325,7 @@ fun TodayScreen(
 
                 GlassPillSurface(
                     onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        feedback.play(FeedbackEvent.TAP, view)
                         mediaError = null
                         val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(
@@ -1328,10 +1367,9 @@ fun TodayScreen(
                 GlassPillSurface(
                     accentTint = if (isRecordingAudio) recColor else null,
                     onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         if (isRecordingAudio) {
                             finishAudioRecording(discard = false)
-                        } else {
+                        } else if (!isStartingRecording) {
                             val granted = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.RECORD_AUDIO
@@ -1568,7 +1606,7 @@ fun TodayScreen(
                                 FilterChip(
                                     selected = selected,
                                     onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        feedback.play(FeedbackEvent.TAP, view)
                                         onToggleActivity(activity.key)
                                     },
                                     label = {
@@ -1602,7 +1640,6 @@ fun TodayScreen(
         // Save Moment Button
         Button(
             onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onSave()
             },
             enabled = state.selectedMood != null,

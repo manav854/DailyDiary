@@ -1,7 +1,8 @@
 package com.cosmic.dailydiary.ui.components
 
 import android.os.Build
-import android.view.HapticFeedbackConstants
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -329,6 +330,7 @@ fun ThemeSwitcherPill(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val palette = LocalDiaryPalette.current
     val accent = LocalAccentColor.current
 
@@ -336,7 +338,7 @@ fun ThemeSwitcherPill(
         modifier = modifier,
         accentTint = accent,
         onClick = {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            feedback.play(FeedbackEvent.TAP, view)
             onCycle()
         }
     ) {
@@ -449,6 +451,7 @@ fun GlassFloatingNavBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val palette = LocalDiaryPalette.current
     val accent = LocalAccentColor.current
     val pillShape = RoundedCornerShape(34.dp)
@@ -523,7 +526,7 @@ fun GlassFloatingNavBar(
                             interactionSource = interactionSource,
                             indication = null
                         ) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            feedback.play(FeedbackEvent.TAP, view)
                             onSelect(item.route)
                         }
                         .padding(vertical = 8.dp, horizontal = 4.dp),

@@ -28,6 +28,9 @@
 -keep class com.cosmic.dailydiary.data.StagedExternalImport { *; }
 -keep enum com.cosmic.dailydiary.data.** { *; }
 
+# Keep centralized haptic & procedural sound feedback engine
+-keep class com.cosmic.dailydiary.ui.feedback.** { *; }
+
 # Keep Room database & DAO implementations
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class * { *; }

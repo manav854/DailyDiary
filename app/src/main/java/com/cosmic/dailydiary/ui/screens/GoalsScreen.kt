@@ -1,6 +1,7 @@
 package com.cosmic.dailydiary.ui.screens
 
-import android.view.HapticFeedbackConstants
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -97,6 +98,7 @@ fun GoalsScreen(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -228,7 +230,7 @@ fun GoalsScreen(
                 GoalCard(
                     progress = progress,
                     onQuickLog = {
-                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        feedback.play(FeedbackEvent.TAP, view)
                         onQuickLog(progress.goal)
                     },
                     onEdit = { editingGoal = progress.goal },

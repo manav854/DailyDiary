@@ -200,6 +200,12 @@ class DiaryViewModel(
     private val _screenPrivacyEnabled = MutableStateFlow(preferences.screenPrivacyEnabled)
     val screenPrivacyEnabled: StateFlow<Boolean> = _screenPrivacyEnabled.asStateFlow()
 
+    private val _hapticsEnabled = MutableStateFlow(preferences.hapticsEnabled)
+    val hapticsEnabled: StateFlow<Boolean> = _hapticsEnabled.asStateFlow()
+
+    private val _soundEffectsEnabled = MutableStateFlow(preferences.soundEffectsEnabled)
+    val soundEffectsEnabled: StateFlow<Boolean> = _soundEffectsEnabled.asStateFlow()
+
     private val _smartReminderEnabled = MutableStateFlow(preferences.smartReminderEnabled)
     val smartReminderEnabled: StateFlow<Boolean> = _smartReminderEnabled.asStateFlow()
 
@@ -304,6 +310,16 @@ class DiaryViewModel(
     fun setScreenPrivacyEnabled(enabled: Boolean) {
         preferences.screenPrivacyEnabled = enabled
         _screenPrivacyEnabled.value = enabled
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        preferences.hapticsEnabled = enabled
+        _hapticsEnabled.value = enabled
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        preferences.soundEffectsEnabled = enabled
+        _soundEffectsEnabled.value = enabled
     }
 
     private suspend fun ensureDefaultDataSeeded() {

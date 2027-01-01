@@ -1,6 +1,7 @@
 package com.cosmic.dailydiary.ui.screens
 
-import android.view.HapticFeedbackConstants
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -67,6 +68,7 @@ fun PinLockScreen(
     onCancel: (() -> Unit)? = null
 ) {
     val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
     val scope = rememberCoroutineScope()
@@ -85,16 +87,17 @@ fun PinLockScreen(
 
     fun handleDigit(digit: String) {
         if (unlockedTriggered || pin.length >= 4) return
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        feedback.play(FeedbackEvent.TAP, view)
         errorText = null
         pin += digit
         if (pin.length == 4) {
             if (onVerify(pin)) {
                 unlockedTriggered = true
                 pin = ""
+                feedback.play(FeedbackEvent.SAVE_CHIME, view)
                 onUnlocked()
             } else {
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                feedback.play(FeedbackEvent.ERROR, view)
                 errorText = "Wrong PIN. Try again."
                 pin = ""
                 scope.launch {
@@ -264,7 +267,7 @@ fun PinLockScreen(
                                                 .border(1.dp, keyBorder, CircleShape)
                                                 .clickable {
                                                     if (!unlockedTriggered && pin.isNotEmpty()) {
-                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        feedback.play(FeedbackEvent.TAP, view)
                                                         pin = pin.dropLast(1)
                                                     }
                                                 },

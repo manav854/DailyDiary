@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,6 +72,8 @@ import com.cosmic.dailydiary.data.ExternalImportSource
 import com.cosmic.dailydiary.data.ExternalImportSummary
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.StagedExternalImport
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.readableColor
@@ -99,6 +102,8 @@ fun ExternalImportDialog(
     onCompleted: (ExternalImportSummary) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val scope = rememberCoroutineScope()
     val palette = LocalDiaryPalette.current
     val accent = LocalAccentColor.current
@@ -142,6 +147,7 @@ fun ExternalImportDialog(
                 step = ImportStep.Preview(staged)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
+                feedback.play(FeedbackEvent.ERROR, view)
                 errorMessage = err.localizedMessage ?: "Could not read selected file."
                 step = ImportStep.PickSource
             }
@@ -584,10 +590,12 @@ fun ExternalImportDialog(
                                         }
                                         res.onSuccess { summary ->
                                             releaseStaged()
+                                            feedback.play(FeedbackEvent.SAVE_CHIME, view)
                                             step = ImportStep.Done(summary)
                                             onCompleted(summary)
                                         }.onFailure { err ->
                                             if (err is CancellationException) throw err
+                                            feedback.play(FeedbackEvent.ERROR, view)
                                             errorMessage = err.localizedMessage ?: "Import failed."
                                             step = ImportStep.Preview(staged)
                                         }

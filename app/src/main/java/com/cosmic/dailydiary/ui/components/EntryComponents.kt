@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -87,6 +88,8 @@ import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
 import com.cosmic.dailydiary.data.PhotoStorageManager
 import com.cosmic.dailydiary.ui.DiaryViewModel
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.DestructiveRed
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
@@ -462,6 +465,8 @@ fun EntryCard(
 ) {
     val mood = entry.mood
     val customMood = moodMap[entry.customMoodKey]
+    val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val palette = LocalDiaryPalette.current
     val accent = LocalAccentColor.current
     var confirmDelete by remember { mutableStateOf(false) }
@@ -705,6 +710,7 @@ fun EntryCard(
                 Button(
                     onClick = {
                         confirmDelete = false
+                        feedback.play(FeedbackEvent.DELETE, view)
                         onDelete(entry)
                     },
                     colors = ButtonDefaults.buttonColors(
