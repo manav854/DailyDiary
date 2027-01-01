@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@xml/file_paths,@xml/backup_rules,@xml/data_extraction_rules,@xml/daily_diary_widget_info,@drawable/widget_*,@drawable/ic_cosmic_logo,@drawable/ic_notification_planet,@string/widget_description" />

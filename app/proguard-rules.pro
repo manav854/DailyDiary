@@ -25,6 +25,10 @@
 # Keep WorkManager worker instantiated via reflection
 -keep class com.cosmic.dailydiary.notifications.SmartReminderWorker { *; }
 
+# Keep broadcast receivers registered in AndroidManifest.xml
+-keep class com.cosmic.dailydiary.notifications.ReminderReceiver { *; }
+-keep class com.cosmic.dailydiary.notifications.BootReceiver { *; }
+
 # Keep Jetpack Glance widget components instantiated via reflection
 -keep class com.cosmic.dailydiary.widget.DailyDiaryWidgetReceiver { *; }
 -keep class com.cosmic.dailydiary.widget.DailyDiaryWidget { *; }
