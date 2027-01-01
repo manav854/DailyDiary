@@ -60,14 +60,14 @@ class DiaryViewModelTest {
     @Test
     fun init_seedsDefaultActivitiesOnceAndMarksFlag() = runTest {
         assertFalse(prefs.defaultActivitiesSeeded)
-        DiaryViewModel(dao, prefs, context)
+        DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         assertEquals(DefaultActivities.list.size, dao.getActivityCount())
         assertTrue(prefs.defaultActivitiesSeeded)
     }
 
     @Test
     fun saveAndEditEntry_persistsChangesAndRefusesToResurrectDeletedEntry() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
 
         vm.selectMood(Mood.GOOD)
         vm.toggleActivity("SLEEP")
@@ -110,7 +110,7 @@ class DiaryViewModelTest {
 
     @Test
     fun deleteEntryWhileEditing_cancelsEditMode() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         val entry = DiaryEntry(id = 10L, date = "2026-12-28", moodLevel = 3, activitiesCsv = "", prompt = "P", note = "Bye", createdAt = 1L)
         dao.upsertEntry(entry)
 
@@ -125,7 +125,7 @@ class DiaryViewModelTest {
 
     @Test
     fun addAndDeleteCustomActivity_generatesUniqueKeysAndCleansComposerSelection() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         val initialCount = dao.getActivityCount()
 
         vm.addCustomActivity("Stargaze", "🔭", ActivityCategory.HOBBIES)
@@ -149,7 +149,7 @@ class DiaryViewModelTest {
 
     @Test
     fun importBackupJson_restoringTwiceDoesNotDuplicateEntries() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         val json = BackupManager.exportToJson(
             entries = listOf(
                 DiaryEntry(id = 1L, date = "2026-12-29", moodLevel = 4, activitiesCsv = "SLEEP", prompt = "P1", note = "First", createdAt = 1000L),
@@ -172,7 +172,7 @@ class DiaryViewModelTest {
 
     @Test
     fun refreshCurrentDate_updatesIdleComposerWithoutClobberingActiveDraft() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         val nextDay = LocalDate.now().plusDays(1)
 
         vm.refreshCurrentDate(nextDay)
@@ -188,14 +188,14 @@ class DiaryViewModelTest {
     @Test
     fun init_seedsDefaultMoodsOnce() = runTest {
         assertFalse(prefs.defaultMoodsSeeded)
-        DiaryViewModel(dao, prefs, context)
+        DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         assertEquals(5, dao.getMoodCount())
         assertTrue(prefs.defaultMoodsSeeded)
     }
 
     @Test
     fun customMoodsCrud_preventsArchivingLastMoodAndResetsDeletedSelection() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         val initialMoods = dao.getAllMoodsOnce()
         // Archive first 4, leaving 1 active
         initialMoods.take(4).forEach { vm.setMoodArchived(it, true) }
@@ -230,7 +230,7 @@ class DiaryViewModelTest {
 
     @Test
     fun updateAndArchiveActivity_persistsChangesAndClearsArchivedSelection() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         val sleep = dao.getAllActivitiesOnce().first { it.key == "SLEEP" }
         vm.toggleActivity(sleep.key)
         assertTrue(sleep.key in vm.composer.value.selectedActivityKeys)
@@ -245,7 +245,7 @@ class DiaryViewModelTest {
 
     @Test
     fun applyTemplate_appendsOrReplacesExistingNoteProperly() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         vm.updateNote("Morning coffee")
         vm.applyTemplate(com.cosmic.dailydiary.data.WritingTemplate.GRATITUDE, replaceExisting = false)
         assertTrue(vm.composer.value.note.startsWith("Morning coffee\n\n1."))
@@ -315,7 +315,7 @@ class DiaryViewModelTest {
 
     @Test
     fun quickLogGoal_togglesActivityAndCreatesCheckInWhenMissing() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         val goal = com.cosmic.dailydiary.data.GoalEntity(
             id = "G1",
             title = "Meditate daily",
@@ -338,7 +338,7 @@ class DiaryViewModelTest {
         prefs.reminderEnabled = true
         prefs.reminderHour = 8
         prefs.reminderMinute = 45
-        DiaryViewModel(dao, prefs, context)
+        DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
 
         val reminders = dao.getAllRemindersOnce()
         assertEquals(1, reminders.size)
@@ -350,7 +350,7 @@ class DiaryViewModelTest {
 
     @Test
     fun tagsInComposer_mergesInlineHashtagsOnSaveAndRestoresOnEdit() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         vm.selectMood(Mood.RAD)
         vm.addTag("#Gratitude")
         vm.toggleTag("wins")
@@ -400,7 +400,7 @@ class DiaryViewModelTest {
 
     @Test
     fun smartReminderSettings_persistSeparatelyFromLegacyReminderPrefs() = runTest {
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         assertFalse(vm.smartReminderEnabled.value)
         assertEquals(21, vm.smartReminderHour.value)
         assertEquals(0, vm.smartReminderMinute.value)
@@ -421,7 +421,7 @@ class DiaryViewModelTest {
         val memo1 = java.io.File(audioDir, "memo_1.m4a").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val memo2 = java.io.File(audioDir, "memo_2.m4a").apply { writeBytes(byteArrayOf(4, 5, 6)) }
 
-        val vm = DiaryViewModel(dao, prefs, context)
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
         vm.selectMood(Mood.GOOD)
         vm.updateNote("Started typing.")
         vm.appendDictatedText("Then dictated a thought.")
@@ -460,13 +460,78 @@ class DiaryViewModelTest {
         assertFalse(memo1.exists())
         assertTrue(memo2.exists())
 
-        // Delete entry -> memo_2 cleaned up
+        // Soft-delete entry -> moves to Trash, keeps memo_2 intact on disk!
         vm.deleteEntry(updated)
+        assertTrue(dao.getAllEntriesOnce().isEmpty())
+        assertEquals(1, dao.getTrashedEntriesOnce().size)
+        assertTrue(memo2.exists())
+
+        // Restore entry -> back in active list, memo_2 still intact
+        vm.restoreFromTrash(dao.getTrashedEntriesOnce().single())
+        assertEquals(1, dao.getAllEntriesOnce().size)
+        assertTrue(dao.getTrashedEntriesOnce().isEmpty())
+        assertTrue(memo2.exists())
+
+        // Permanent delete -> row gone and memo_2 cleaned up
+        vm.deleteEntryPermanently(dao.getAllEntriesOnce().single())
         waited = 0
         while (memo2.exists() && waited < 100) {
             Thread.sleep(10L)
             waited++
         }
         assertFalse(memo2.exists())
+        assertTrue(dao.getAllEntriesIncludingTrashOnce().isEmpty())
+    }
+
+    @Test
+    fun trashBin_autoPurgeAndEmptyTrashCleanOnlyExpiredOrTrashedAndKeepActiveMedia() = runTest {
+        val audioDir = java.io.File(context.filesDir, "media/audio").apply { mkdirs() }
+        val activeMemo = java.io.File(audioDir, "active.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val freshTrashMemo = java.io.File(audioDir, "fresh.m4a").apply { writeBytes(byteArrayOf(2)) }
+        val expiredTrashMemo = java.io.File(audioDir, "expired.m4a").apply { writeBytes(byteArrayOf(3)) }
+
+        val now = System.currentTimeMillis()
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
+        dao.insertAllEntries(
+            listOf(
+                DiaryEntry(date = "2027-01-01", moodLevel = 5, activitiesCsv = "", prompt = "", note = "active", audioMemoPath = "active.m4a", deletedAt = null),
+                DiaryEntry(date = "2026-12-20", moodLevel = 3, activitiesCsv = "", prompt = "", note = "fresh", audioMemoPath = "fresh.m4a", deletedAt = now - 5L * com.cosmic.dailydiary.data.TrashUtils.DAY_MS),
+                DiaryEntry(date = "2026-11-01", moodLevel = 2, activitiesCsv = "", prompt = "", note = "expired", audioMemoPath = "expired.m4a", deletedAt = now - 31L * com.cosmic.dailydiary.data.TrashUtils.DAY_MS)
+            )
+        )
+
+        val purged = vm.purgeExpiredTrashInternal(nowMs = now)
+        assertEquals(1, purged)
+        assertFalse(expiredTrashMemo.exists())
+        assertTrue(freshTrashMemo.exists())
+        assertTrue(activeMemo.exists())
+        assertEquals(listOf("active"), dao.getAllEntriesOnce().map { it.note })
+        assertEquals(listOf("fresh"), dao.getTrashedEntriesOnce().map { it.note })
+
+        vm.emptyTrash()
+        var waited = 0
+        while (freshTrashMemo.exists() && waited < 100) {
+            Thread.sleep(10L)
+            waited++
+        }
+        assertFalse(freshTrashMemo.exists())
+        assertTrue(activeMemo.exists())
+        assertTrue(dao.getTrashedEntriesOnce().isEmpty())
+        assertEquals(1, dao.getAllEntriesOnce().size)
+    }
+
+    @Test
+    fun screenPrivacyToggle_persistsInPreferencesAndStateFlow() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
+        assertFalse(vm.screenPrivacyEnabled.value)
+        assertFalse(prefs.screenPrivacyEnabled)
+
+        vm.setScreenPrivacyEnabled(true)
+        assertTrue(vm.screenPrivacyEnabled.value)
+        assertTrue(prefs.screenPrivacyEnabled)
+
+        vm.setScreenPrivacyEnabled(false)
+        assertFalse(vm.screenPrivacyEnabled.value)
+        assertFalse(prefs.screenPrivacyEnabled)
     }
 }

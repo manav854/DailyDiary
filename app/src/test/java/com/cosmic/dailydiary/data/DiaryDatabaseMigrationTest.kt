@@ -63,15 +63,32 @@ class DiaryDatabaseMigrationTest {
     }
 
     @Test
-    fun allMigrations_chainFromV1ToV5WithoutDestructiveStatements() {
+    fun migration5To6_addsNullableDeletedAtColumnNonDestructively() {
+        assertEquals(5, DiaryDatabase.MIGRATION_5_6.startVersion)
+        assertEquals(6, DiaryDatabase.MIGRATION_5_6.endVersion)
+
+        val statements = captureStatements { db ->
+            DiaryDatabase.MIGRATION_5_6.migrate(db)
+        }
+        assertEquals(1, statements.size)
+        val sql = statements.single()
+        assertEquals(DiaryDatabase.MIGRATION_5_6_SQL, sql)
+        assertTrue(sql.contains("ALTER TABLE `diary_entries` ADD COLUMN `deletedAt` INTEGER DEFAULT NULL"))
+        assertFalse(sql.contains("DROP TABLE", ignoreCase = true))
+        assertFalse(sql.contains("DELETE FROM", ignoreCase = true))
+    }
+
+    @Test
+    fun allMigrations_chainFromV1ToV6WithoutDestructiveStatements() {
         val migrations = listOf(
             DiaryDatabase.MIGRATION_1_2,
             DiaryDatabase.MIGRATION_2_3,
             DiaryDatabase.MIGRATION_3_4,
-            DiaryDatabase.MIGRATION_4_5
+            DiaryDatabase.MIGRATION_4_5,
+            DiaryDatabase.MIGRATION_5_6
         )
         assertEquals(
-            listOf(1 to 2, 2 to 3, 3 to 4, 4 to 5),
+            listOf(1 to 2, 2 to 3, 3 to 4, 4 to 5, 5 to 6),
             migrations.map { it.startVersion to it.endVersion }
         )
 

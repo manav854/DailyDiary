@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GoalEntity::class,
         ReminderEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class DiaryDatabase : RoomDatabase() {
@@ -33,6 +33,9 @@ abstract class DiaryDatabase : RoomDatabase() {
 
         internal const val MIGRATION_4_5_AUDIO_DURATION_SQL =
             "ALTER TABLE `diary_entries` ADD COLUMN `audioDurationMs` INTEGER NOT NULL DEFAULT 0"
+
+        internal const val MIGRATION_5_6_SQL =
+            "ALTER TABLE `diary_entries` ADD COLUMN `deletedAt` INTEGER DEFAULT NULL"
 
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -136,6 +139,13 @@ abstract class DiaryDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Non-destructively add nullable deletedAt column for v1.6.0 30-day Trash Bin
+                db.execSQL(MIGRATION_5_6_SQL)
+            }
+        }
+
         fun getInstance(context: Context): DiaryDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -143,7 +153,7 @@ abstract class DiaryDatabase : RoomDatabase() {
                     DiaryDatabase::class.java,
                     "cosmic_daily_diary.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

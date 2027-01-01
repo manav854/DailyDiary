@@ -29,8 +29,13 @@ data class DiaryEntry(
     /** Optional relative filename for an attached M4A/AAC voice memo under filesDir/media/audio/ */
     val audioMemoPath: String = "",
     /** Recorded duration in milliseconds for [audioMemoPath] (0 if unknown or no audio attached) */
-    val audioDurationMs: Long = 0L
+    val audioDurationMs: Long = 0L,
+    /** Epoch millis when moved to Trash Bin; null means the entry is active */
+    val deletedAt: Long? = null
 ) {
+    val isTrashed: Boolean
+        get() = deletedAt != null
+
     val mood: Mood
         get() = Mood.fromLevel(moodLevel)
 

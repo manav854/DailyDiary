@@ -40,9 +40,10 @@ data class BackupRestoreBundle(
 )
 
 object BackupManager {
-    private const val BACKUP_VERSION = 5
+    private const val BACKUP_VERSION = 6
     private const val AUTO_BACKUP_DIR = "backups"
     private const val SHARED_BACKUP_DIR = "shared_backups"
+    private const val PENDING_RESTORE_DIR = "restore_pending"
     private const val AUTO_BACKUP_FILENAME = "dailydiary_auto_backup.json"
     private const val TEMP_SUFFIX = ".tmp"
     private const val BAK_SUFFIX = ".bak"
@@ -57,6 +58,22 @@ object BackupManager {
     private const val IO_BUFFER_BYTES = 16 * 1024
 
     private val fileLock = Any()
+
+    fun getPendingRestoreDir(context: Context): File =
+        ensureDir(File(context.applicationContext.cacheDir, PENDING_RESTORE_DIR))
+
+    fun cleanupStalePendingRestores(context: Context) {
+        runCatching {
+            val dir = File(context.applicationContext.cacheDir, PENDING_RESTORE_DIR)
+            if (!dir.isDirectory) return
+            val cutoff = System.currentTimeMillis() - SHARED_FILE_RETENTION_MS
+            dir.listFiles()?.forEach { child ->
+                if (child.isFile && child.lastModified() < cutoff) {
+                    child.delete()
+                }
+            }
+        }
+    }
 
     fun createShareableBackupUri(context: Context, json: String): Uri {
         val appContext = context.applicationContext
@@ -81,16 +98,20 @@ object BackupManager {
         moods: List<MoodEntity> = emptyList(),
         goals: List<GoalEntity> = emptyList(),
         reminders: List<ReminderEntity> = emptyList(),
-        exportedAt: Long = System.currentTimeMillis()
-    ): Uri {
+        exportedAt: Long = System.currentTimeMillis(),
+        passphrase: String? = null
+    ): Pair<Uri, String> {
         val appContext = context.applicationContext
+        val encrypted = !passphrase.isNullOrEmpty()
+        val ext = if (encrypted) "ddbackup" else "zip"
+        val fileName = "DailyDiary_Backup_${LocalDate.now()}.$ext"
         val file = synchronized(fileLock) {
             val dir = ensureDir(File(appContext.cacheDir, SHARED_BACKUP_DIR))
-            val target = File(dir, "DailyDiary_Backup_${LocalDate.now()}.zip")
+            val target = File(dir, fileName)
             val tmp = File(dir, "${target.name}$TEMP_SUFFIX")
             try {
                 FileOutputStream(tmp).use { fos ->
-                    writeBackupZip(
+                    writeBackupArchive(
                         context = appContext,
                         entries = entries,
                         activities = activities,
@@ -98,7 +119,8 @@ object BackupManager {
                         goals = goals,
                         reminders = reminders,
                         exportedAt = exportedAt,
-                        outputStream = fos
+                        outputStream = fos,
+                        passphrase = passphrase
                     )
                     fos.flush()
                     fos.fd.sync()
@@ -110,11 +132,12 @@ object BackupManager {
             cleanupStaleSharedFiles(dir, keepName = target.name)
             target
         }
-        return FileProvider.getUriForFile(
+        val uri = FileProvider.getUriForFile(
             appContext,
             "${appContext.packageName}.fileprovider",
             file
         )
+        return uri to fileName
     }
 
     fun getLocalAutoBackupFile(context: Context): File {
@@ -275,6 +298,7 @@ object BackupManager {
             obj.put("tagsCsv", entry.tagsCsv)
             obj.put("audioMemoPath", entry.audioMemoPath)
             obj.put("audioDurationMs", entry.audioDurationMs)
+            obj.put("deletedAt", entry.deletedAt ?: JSONObject.NULL)
             entriesArray.put(obj)
         }
         root.put("entries", entriesArray)
@@ -429,6 +453,11 @@ object BackupManager {
                     obj.has("reflection") && !obj.isNull("reflection") -> obj.optSafeString("reflection", "")
                     else -> ""
                 }.trim()
+                val deletedAt = if (obj.has("deletedAt") && !obj.isNull("deletedAt")) {
+                    obj.optSafeLong("deletedAt", 0L).takeIf { it > 0L }
+                } else {
+                    null
+                }
                 entries.add(
                     DiaryEntry(
                         id = 0L,
@@ -443,7 +472,8 @@ object BackupManager {
                         templateId = obj.optSafeString("templateId", "").trim(),
                         tagsCsv = normalizedTags,
                         audioMemoPath = normalizedAudioPath,
-                        audioDurationMs = if (normalizedAudioPath.isEmpty()) 0L else safeAudioDurationMs
+                        audioDurationMs = if (normalizedAudioPath.isEmpty()) 0L else safeAudioDurationMs,
+                        deletedAt = deletedAt
                     )
                 )
             }
@@ -536,6 +566,81 @@ object BackupManager {
         }
     }
 
+    fun writeBackupArchive(
+        context: Context,
+        entries: List<DiaryEntry>,
+        activities: List<ActivityEntity>,
+        outputStream: OutputStream,
+        moods: List<MoodEntity> = emptyList(),
+        goals: List<GoalEntity> = emptyList(),
+        reminders: List<ReminderEntity> = emptyList(),
+        exportedAt: Long = System.currentTimeMillis(),
+        passphrase: String? = null
+    ) {
+        if (passphrase.isNullOrEmpty()) {
+            writeBackupZip(
+                context = context,
+                entries = entries,
+                activities = activities,
+                outputStream = outputStream,
+                moods = moods,
+                goals = goals,
+                reminders = reminders,
+                exportedAt = exportedAt
+            )
+            return
+        }
+        val tempZip = File(context.applicationContext.cacheDir, "enc_stage_${UUID.randomUUID().toString().take(8)}.zip")
+        try {
+            FileOutputStream(tempZip).use { fos ->
+                writeBackupZip(
+                    context = context,
+                    entries = entries,
+                    activities = activities,
+                    outputStream = fos,
+                    moods = moods,
+                    goals = goals,
+                    reminders = reminders,
+                    exportedAt = exportedAt
+                )
+            }
+            tempZip.inputStream().use { plainIn ->
+                BackupCrypto.encryptStream(plainIn, outputStream, passphrase)
+            }
+        } finally {
+            runCatching { if (tempZip.exists()) tempZip.delete() }
+        }
+    }
+
+    internal fun writeBackupArchive(
+        json: String,
+        photoSearchDirs: List<File>,
+        audioDir: File,
+        referencedPhotos: Set<String>,
+        referencedAudio: Set<String>,
+        outputStream: OutputStream,
+        passphrase: String? = null,
+        stagingDir: File = audioDir.parentFile ?: audioDir,
+        iterations: Int = BackupCrypto.DEFAULT_ITERATIONS
+    ) {
+        if (passphrase.isNullOrEmpty()) {
+            writeBackupZip(json, photoSearchDirs, audioDir, referencedPhotos, referencedAudio, outputStream)
+            return
+        }
+        ensureDir(stagingDir)
+        val tempZip = File(stagingDir, "enc_stage_${UUID.randomUUID().toString().take(8)}.zip")
+        try {
+            FileOutputStream(tempZip).use { fos ->
+                writeBackupZip(json, photoSearchDirs, audioDir, referencedPhotos, referencedAudio, fos)
+            }
+            tempZip.inputStream().use { plainIn ->
+                BackupCrypto.encryptStream(plainIn, outputStream, passphrase, iterations = iterations)
+            }
+        } finally {
+            runCatching { if (tempZip.exists()) tempZip.delete() }
+        }
+    }
+
     private fun writeFileToZip(zos: ZipOutputStream, entryName: String, file: File) {
         zos.putNextEntry(ZipEntry(entryName))
         file.inputStream().use { input ->
@@ -545,32 +650,63 @@ object BackupManager {
     }
 
     /**
-     * Reads either a v1.5+ `.zip` backup (JSON + `media/photos/` + `media/audio/`) or a legacy
-     * v1.1–v1.4 plain `.json` backup by inspecting the stream's magic bytes.
+     * Reads a v1.6+ encrypted `.ddbackup` (`DDBK1`), v1.5+ `.zip` backup (JSON + `media/`),
+     * or legacy v1.1–v1.4 plain `.json` backup by inspecting magic bytes.
      */
     fun importBackupFromStream(
         context: Context,
-        inputStream: InputStream
+        inputStream: InputStream,
+        passphrase: String? = null
     ): BackupRestoreBundle = importBackupFromStream(
         inputStream = inputStream,
         targetPhotosDir = PhotoStorageManager.getPhotosDir(context),
         targetAudioDir = AudioMemoManager.getAudioDir(context),
-        stagingParentDir = context.applicationContext.cacheDir
+        stagingParentDir = context.applicationContext.cacheDir,
+        passphrase = passphrase
     )
 
     internal fun importBackupFromStream(
         inputStream: InputStream,
         targetPhotosDir: File,
         targetAudioDir: File,
-        stagingParentDir: File = targetPhotosDir.parentFile ?: targetPhotosDir
+        stagingParentDir: File = targetPhotosDir.parentFile ?: targetPhotosDir,
+        passphrase: String? = null
     ): BackupRestoreBundle {
         val buffered = BufferedInputStream(inputStream, IO_BUFFER_BYTES)
-        if (hasZipMagicBytes(buffered)) {
-            return importBackupZip(buffered, targetPhotosDir, targetAudioDir, stagingParentDir)
+        return when (BackupCrypto.peekFormat(buffered)) {
+            BackupFileFormat.ENCRYPTED_DDBK1 -> {
+                if (passphrase.isNullOrEmpty()) {
+                    throw WrongBackupPasswordException("This backup is encrypted. Please enter its password.")
+                }
+                ensureDir(stagingParentDir)
+                val tempPlain = File(stagingParentDir, "dec_stage_${UUID.randomUUID().toString().take(8)}.tmp")
+                try {
+                    FileOutputStream(tempPlain).use { plainOut ->
+                        BackupCrypto.decryptStream(buffered, plainOut, passphrase)
+                    }
+                    tempPlain.inputStream().use { decIn ->
+                        importBackupFromStream(
+                            inputStream = decIn,
+                            targetPhotosDir = targetPhotosDir,
+                            targetAudioDir = targetAudioDir,
+                            stagingParentDir = stagingParentDir,
+                            passphrase = null
+                        )
+                    }
+                } finally {
+                    runCatching { if (tempPlain.exists()) tempPlain.delete() }
+                }
+            }
+
+            BackupFileFormat.ZIP ->
+                importBackupZip(buffered, targetPhotosDir, targetAudioDir, stagingParentDir)
+
+            BackupFileFormat.JSON -> {
+                val json = readBoundedUtf8(buffered, MAX_BACKUP_JSON_CHARS)
+                val payload = importFromJson(json)
+                BackupRestoreBundle(payload = payload)
+            }
         }
-        val json = readBoundedUtf8(buffered, MAX_BACKUP_JSON_CHARS)
-        val payload = importFromJson(json)
-        return BackupRestoreBundle(payload = payload)
     }
 
     internal fun importBackupZip(
@@ -718,26 +854,6 @@ object BackupManager {
         } finally {
             runCatching { stagingRoot.deleteRecursively() }
         }
-    }
-
-    private fun hasZipMagicBytes(buffered: BufferedInputStream): Boolean {
-        buffered.mark(4)
-        val header = ByteArray(4)
-        var read = 0
-        while (read < 4) {
-            val n = buffered.read(header, read, 4 - read)
-            if (n <= 0) break
-            read += n
-        }
-        buffered.reset()
-        if (read < 4) return false
-        return header[0] == 0x50.toByte() &&
-            header[1] == 0x4B.toByte() &&
-            (
-                (header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) ||
-                    (header[2] == 0x05.toByte() && header[3] == 0x06.toByte()) ||
-                    (header[2] == 0x07.toByte() && header[3] == 0x08.toByte())
-                )
     }
 
     private fun readBoundedUtf8(input: InputStream, maxChars: Int): String {

@@ -130,9 +130,12 @@ class SmartReminderWorker(
         }
 
         return try {
+            val dao = DiaryDatabase.getInstance(applicationContext).diaryDao()
+            runCatching {
+                com.cosmic.dailydiary.data.TrashCleanupHelper.purgeExpired(applicationContext, dao)
+            }
             val todayKey = LocalDate.now().toString()
-            val hasEntryToday = DiaryDatabase.getInstance(applicationContext)
-                .diaryDao()
+            val hasEntryToday = dao
                 .getEntriesByDate(todayKey)
                 .isNotEmpty()
 

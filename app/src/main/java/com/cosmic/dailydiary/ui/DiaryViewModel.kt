@@ -33,11 +33,13 @@ import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ReminderEntity
 import com.cosmic.dailydiary.data.TagUtils
 import com.cosmic.dailydiary.data.ThemeMode
+import com.cosmic.dailydiary.data.TrashCleanupHelper
 import com.cosmic.dailydiary.data.WritingTemplate
 import com.cosmic.dailydiary.notifications.ReminderScheduler
 import com.cosmic.dailydiary.notifications.SmartReminderScheduler
 import com.cosmic.dailydiary.widget.DailyDiaryWidgetUpdater
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -155,7 +157,8 @@ class DiaryViewModel(
     private val dao: DiaryDao,
     private val preferences: PreferencesManager,
     private val appContext: Context,
-    private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() }
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     private val seedMutex = Mutex()
@@ -188,6 +191,9 @@ class DiaryViewModel(
     private val _biometricEnabled = MutableStateFlow(preferences.biometricEnabled)
     val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
 
+    private val _screenPrivacyEnabled = MutableStateFlow(preferences.screenPrivacyEnabled)
+    val screenPrivacyEnabled: StateFlow<Boolean> = _screenPrivacyEnabled.asStateFlow()
+
     private val _smartReminderEnabled = MutableStateFlow(preferences.smartReminderEnabled)
     val smartReminderEnabled: StateFlow<Boolean> = _smartReminderEnabled.asStateFlow()
 
@@ -208,6 +214,9 @@ class DiaryViewModel(
     val backupStatus: StateFlow<BackupStatus> = _backupStatus.asStateFlow()
 
     val entries: StateFlow<List<DiaryEntry>> = dao.observeAllEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val trashedEntries: StateFlow<List<DiaryEntry>> = dao.observeTrashedEntries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val activities: StateFlow<List<ActivityEntity>> = dao.observeAllActivities()
@@ -263,6 +272,10 @@ class DiaryViewModel(
         viewModelScope.launch {
             ensureDefaultDataSeeded()
             migrateLegacyReminderIfNeeded()
+            withContext(ioDispatcher) {
+                BackupManager.cleanupStalePendingRestores(appContext)
+                runCatching { purgeExpiredTrashInternal(System.currentTimeMillis()) }
+            }
             if (preferences.smartReminderEnabled) {
                 runCatching {
                     SmartReminderScheduler.scheduleDaily(
@@ -273,12 +286,17 @@ class DiaryViewModel(
                 }
             }
             if (preferences.autoBackupEnabled && !BackupManager.hasLocalAutoBackup(appContext)) {
-                val existingEntries = dao.getAllEntriesOnce()
+                val existingEntries = dao.getAllEntriesIncludingTrashOnce()
                 if (existingEntries.isNotEmpty()) {
                     performAutoBackupInternal()
                 }
             }
         }
+    }
+
+    fun setScreenPrivacyEnabled(enabled: Boolean) {
+        preferences.screenPrivacyEnabled = enabled
+        _screenPrivacyEnabled.value = enabled
     }
 
     private suspend fun ensureDefaultDataSeeded() {
@@ -424,9 +442,10 @@ class DiaryViewModel(
     }
 
     private suspend fun performAutoBackupInternal(): Result<Unit> = backupMutex.withLock {
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             runCatching {
-                val allEntries = dao.getAllEntriesOnce()
+                val allEntries = dao.getAllEntriesIncludingTrashOnce()
+                val activeCount = allEntries.count { !it.isTrashed }
                 val allActivities = dao.getAllActivitiesOnce()
                 val allMoods = dao.getAllMoodsOnce()
                 val allGoals = dao.getAllGoalsOnce()
@@ -442,11 +461,11 @@ class DiaryViewModel(
                     reminders = allReminders
                 )
                 preferences.lastBackupTimestamp = now
-                preferences.lastBackupEntryCount = allEntries.size
+                preferences.lastBackupEntryCount = activeCount
                 _backupStatus.value = BackupStatus(
                     autoBackupEnabled = preferences.autoBackupEnabled,
                     lastBackupTimestamp = now,
-                    lastBackupEntryCount = allEntries.size,
+                    lastBackupEntryCount = activeCount,
                     hasLocalBackupFile = true,
                     lastBackupError = null
                 )
@@ -605,7 +624,7 @@ class DiaryViewModel(
                 savedBannerMessage = null
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             cleanupOrphanPhotoIfUnused(fileName)
         }
     }
@@ -621,7 +640,7 @@ class DiaryViewModel(
             )
         }
         if (previous.isNotEmpty() && previous != safe) {
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(ioDispatcher) {
                 cleanupOrphanAudioIfUnused(previous)
             }
         }
@@ -637,7 +656,7 @@ class DiaryViewModel(
                 savedBannerMessage = null
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             cleanupOrphanAudioIfUnused(previous)
         }
     }
@@ -706,7 +725,7 @@ class DiaryViewModel(
                 val removedPhotos = previousPhotos.filter { it !in entry.photoPaths }
                 val removedAudio = previousAudio?.takeIf { it != entry.audioFileName }
                 if (removedPhotos.isNotEmpty() || removedAudio != null) {
-                    withContext(Dispatchers.IO) {
+                    withContext(ioDispatcher) {
                         removedPhotos.forEach { cleanupOrphanPhotoIfUnused(it) }
                         if (removedAudio != null) cleanupOrphanAudioIfUnused(removedAudio)
                     }
@@ -794,13 +813,33 @@ class DiaryViewModel(
 
     fun deleteEntry(entry: DiaryEntry) {
         viewModelScope.launch {
+            // Soft-delete into the 30-day Trash Bin; keep photos and audio memos intact on disk
+            dao.softDeleteEntry(entry.id, System.currentTimeMillis())
+            if (_composer.value.editingEntryId == entry.id) {
+                cancelEditing()
+            }
+            triggerSilentAutoBackup()
+            refreshWidget()
+        }
+    }
+
+    fun restoreFromTrash(entry: DiaryEntry) {
+        viewModelScope.launch {
+            dao.restoreEntry(entry.id)
+            triggerSilentAutoBackup()
+            refreshWidget()
+        }
+    }
+
+    fun deleteEntryPermanently(entry: DiaryEntry) {
+        viewModelScope.launch {
             dao.deleteEntry(entry)
             if (_composer.value.editingEntryId == entry.id) {
                 cancelEditing()
             }
             val audioFile = entry.audioFileName
             if (entry.photoPaths.isNotEmpty() || audioFile != null) {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     entry.photoPaths.forEach { cleanupOrphanPhotoIfUnused(it) }
                     if (audioFile != null) cleanupOrphanAudioIfUnused(audioFile)
                 }
@@ -810,8 +849,41 @@ class DiaryViewModel(
         }
     }
 
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val trashed = dao.getTrashedEntriesOnce()
+            if (trashed.isEmpty()) return@launch
+            val candidatePhotos = trashed.flatMap { it.photoPaths }.toSet()
+            val candidateAudio = trashed.mapNotNull { it.audioFileName }.toSet()
+            dao.emptyTrash()
+            if (candidatePhotos.isNotEmpty() || candidateAudio.isNotEmpty()) {
+                withContext(ioDispatcher) {
+                    candidatePhotos.forEach { cleanupOrphanPhotoIfUnused(it) }
+                    candidateAudio.forEach { cleanupOrphanAudioIfUnused(it) }
+                }
+            }
+            triggerSilentAutoBackup()
+            refreshWidget()
+        }
+    }
+
+    suspend fun purgeExpiredTrashInternal(nowMs: Long = System.currentTimeMillis()): Int {
+        val state = _composer.value
+        val purged = TrashCleanupHelper.purgeExpired(
+            context = appContext,
+            dao = dao,
+            nowMs = nowMs,
+            composerPhotos = state.attachedPhotos.toSet(),
+            composerAudio = state.audioMemoPath
+        )
+        if (purged > 0) {
+            triggerSilentAutoBackup()
+        }
+        return purged
+    }
+
     private suspend fun cleanupOrphanPhotoIfUnused(fileName: String) {
-        val stillReferencedInDb = dao.getAllEntriesOnce().any { fileName in it.photoPaths }
+        val stillReferencedInDb = dao.getAllEntriesIncludingTrashOnce().any { fileName in it.photoPaths }
         val inComposer = fileName in _composer.value.attachedPhotos
         if (!stillReferencedInDb && !inComposer) {
             runCatching {
@@ -821,7 +893,7 @@ class DiaryViewModel(
     }
 
     private suspend fun cleanupOrphanAudioIfUnused(fileName: String) {
-        val stillReferencedInDb = dao.getAllEntriesOnce().any { it.audioFileName == fileName }
+        val stillReferencedInDb = dao.getAllEntriesIncludingTrashOnce().any { it.audioFileName == fileName }
         val inComposer = _composer.value.audioMemoPath == fileName
         if (!stillReferencedInDb && !inComposer) {
             runCatching {
@@ -1092,7 +1164,7 @@ class DiaryViewModel(
     // ---- Backup & Export ----
 
     suspend fun exportBackupJson(): String {
-        val allEntries = dao.getAllEntriesOnce()
+        val allEntries = dao.getAllEntriesIncludingTrashOnce()
         val allActivities = dao.getAllActivitiesOnce()
         val allMoods = dao.getAllMoodsOnce()
         val allGoals = dao.getAllGoalsOnce()
@@ -1108,39 +1180,41 @@ class DiaryViewModel(
         }
     }
 
-    suspend fun writeBackupZip(outputStream: OutputStream) {
-        val allEntries = dao.getAllEntriesOnce()
+    suspend fun writeBackupZip(outputStream: OutputStream, passphrase: String? = null) {
+        val allEntries = dao.getAllEntriesIncludingTrashOnce()
         val allActivities = dao.getAllActivitiesOnce()
         val allMoods = dao.getAllMoodsOnce()
         val allGoals = dao.getAllGoalsOnce()
         val allReminders = dao.getAllRemindersOnce()
-        withContext(Dispatchers.IO) {
-            BackupManager.writeBackupZip(
+        withContext(ioDispatcher) {
+            BackupManager.writeBackupArchive(
                 context = appContext,
                 entries = allEntries,
                 activities = allActivities,
                 outputStream = outputStream,
                 moods = allMoods,
                 goals = allGoals,
-                reminders = allReminders
+                reminders = allReminders,
+                passphrase = passphrase
             )
         }
     }
 
-    suspend fun createShareableBackupZipUri(): Uri {
-        val allEntries = dao.getAllEntriesOnce()
+    suspend fun createShareableBackupZipUri(passphrase: String? = null): Pair<Uri, String> {
+        val allEntries = dao.getAllEntriesIncludingTrashOnce()
         val allActivities = dao.getAllActivitiesOnce()
         val allMoods = dao.getAllMoodsOnce()
         val allGoals = dao.getAllGoalsOnce()
         val allReminders = dao.getAllRemindersOnce()
-        return withContext(Dispatchers.IO) {
+        return withContext(ioDispatcher) {
             BackupManager.createShareableBackupZipUri(
                 context = appContext,
                 entries = allEntries,
                 activities = allActivities,
                 moods = allMoods,
                 goals = allGoals,
-                reminders = allReminders
+                reminders = allReminders,
+                passphrase = passphrase
             )
         }
     }
@@ -1182,7 +1256,7 @@ class DiaryViewModel(
         val allMoods = dao.getAllMoodsOnce()
         val computed = computeStats(filtered, allActivities, _currentDate.value)
         val rangeLabel = ExportRangeHelper.describe(range)
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             ExportManager.writePdfReport(
                 outputStream = outputStream,
                 entries = filtered,
@@ -1214,7 +1288,7 @@ class DiaryViewModel(
     }
 
     suspend fun restoreFromLocalAutoBackup(): Result<Pair<Int, Int>> {
-        val json = withContext(Dispatchers.IO) {
+        val json = withContext(ioDispatcher) {
             BackupManager.readLocalAutoBackup(appContext)
         } ?: return Result.failure(IllegalStateException("No local auto-backup found yet"))
         return importBackupJson(json)
@@ -1227,9 +1301,12 @@ class DiaryViewModel(
         val restoredAudioCount: Int = 0
     )
 
-    suspend fun importBackupFromStream(inputStream: InputStream): Result<RestoreSummary> = runCatching {
-        val bundle = withContext(Dispatchers.IO) {
-            BackupManager.importBackupFromStream(appContext, inputStream)
+    suspend fun importBackupFromStream(
+        inputStream: InputStream,
+        passphrase: String? = null
+    ): Result<RestoreSummary> = runCatching {
+        val bundle = withContext(ioDispatcher) {
+            BackupManager.importBackupFromStream(appContext, inputStream, passphrase = passphrase)
         }
         try {
             val outcome = applyRestoreBundle(bundle)
@@ -1288,7 +1365,7 @@ class DiaryViewModel(
                         }
                     }
             }
-            val existingEntries = dao.getAllEntriesOnce()
+            val existingEntries = dao.getAllEntriesIncludingTrashOnce()
             val newEntries = filterNewEntries(existingEntries, payload.entries)
             if (newEntries.isNotEmpty()) {
                 dao.insertAllEntries(newEntries)

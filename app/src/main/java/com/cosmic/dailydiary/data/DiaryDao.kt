@@ -9,15 +9,25 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface DiaryDao {
-    // Entries
-    @Query("SELECT * FROM diary_entries ORDER BY date DESC, createdAt DESC")
+    // Active entries (excludes soft-deleted Trash entries)
+    @Query("SELECT * FROM diary_entries WHERE deletedAt IS NULL ORDER BY date DESC, createdAt DESC")
     fun observeAllEntries(): Flow<List<DiaryEntry>>
 
-    @Query("SELECT * FROM diary_entries ORDER BY date DESC, createdAt DESC")
+    @Query("SELECT * FROM diary_entries WHERE deletedAt IS NULL ORDER BY date DESC, createdAt DESC")
     suspend fun getAllEntriesOnce(): List<DiaryEntry>
 
-    @Query("SELECT * FROM diary_entries WHERE date = :date ORDER BY createdAt DESC")
+    @Query("SELECT * FROM diary_entries WHERE date = :date AND deletedAt IS NULL ORDER BY createdAt DESC")
     suspend fun getEntriesByDate(date: String): List<DiaryEntry>
+
+    // Trash Bin & full-table queries (backups & orphan media reference checks)
+    @Query("SELECT * FROM diary_entries WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC, createdAt DESC")
+    fun observeTrashedEntries(): Flow<List<DiaryEntry>>
+
+    @Query("SELECT * FROM diary_entries WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC, createdAt DESC")
+    suspend fun getTrashedEntriesOnce(): List<DiaryEntry>
+
+    @Query("SELECT * FROM diary_entries ORDER BY date DESC, createdAt DESC")
+    suspend fun getAllEntriesIncludingTrashOnce(): List<DiaryEntry>
 
     @Query("SELECT * FROM diary_entries WHERE id = :id LIMIT 1")
     suspend fun getEntryById(id: Long): DiaryEntry?
@@ -27,6 +37,15 @@ interface DiaryDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllEntries(entries: List<DiaryEntry>)
+
+    @Query("UPDATE diary_entries SET deletedAt = :deletedAt WHERE id = :id")
+    suspend fun softDeleteEntry(id: Long, deletedAt: Long)
+
+    @Query("UPDATE diary_entries SET deletedAt = NULL WHERE id = :id")
+    suspend fun restoreEntry(id: Long)
+
+    @Query("DELETE FROM diary_entries WHERE deletedAt IS NOT NULL")
+    suspend fun emptyTrash()
 
     @Delete
     suspend fun deleteEntry(entry: DiaryEntry)

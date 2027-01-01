@@ -699,8 +699,8 @@ fun EntryCard(
             containerColor = palette.surface,
             titleContentColor = palette.textPrimary,
             textContentColor = palette.textSecondary,
-            title = { Text("Delete this entry?", fontWeight = FontWeight.Bold) },
-            text = { Text("This moment from $displayDate at $displayTime will be permanently removed.") },
+            title = { Text("Move entry to Trash?", fontWeight = FontWeight.Bold) },
+            text = { Text("This moment from $displayDate at $displayTime will move to Recently Deleted for 30 days along with its photos and voice memo.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -712,7 +712,7 @@ fun EntryCard(
                         contentColor = Color.White
                     )
                 ) {
-                    Text("Delete")
+                    Text("Move to Trash")
                 }
             },
             dismissButton = {

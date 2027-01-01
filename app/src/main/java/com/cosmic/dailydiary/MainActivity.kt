@@ -3,6 +3,7 @@ package com.cosmic.dailydiary
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -62,11 +63,14 @@ import com.cosmic.dailydiary.ui.screens.PinLockScreen
 import com.cosmic.dailydiary.ui.screens.SettingsScreen
 import com.cosmic.dailydiary.ui.screens.StatsScreen
 import com.cosmic.dailydiary.ui.screens.TodayScreen
+import com.cosmic.dailydiary.ui.screens.TrashScreen
 import com.cosmic.dailydiary.ui.theme.CosmicDiaryTheme
 import com.cosmic.dailydiary.ui.theme.LocalIsDarkTheme
 import com.cosmic.dailydiary.widget.DailyDiaryWidgetContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private const val TRASH_ROUTE = "trash"
 
 private enum class DiaryTab(
     val route: String,
@@ -83,14 +87,27 @@ private enum class DiaryTab(
 class MainActivity : FragmentActivity() {
     private var openTodayTrigger by mutableIntStateOf(0)
 
+    private fun applyScreenPrivacy(enabled: Boolean) {
+        if (enabled) {
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+            )
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val app = application as DailyDiaryApp
+        val prefs = app.preferences
+        // Apply FLAG_SECURE immediately before first frame so Recent Apps never leaks content
+        applyScreenPrivacy(prefs.screenPrivacyEnabled)
         if (intent?.getBooleanExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY, false) == true) {
             openTodayTrigger++
         }
         enableEdgeToEdge()
-        val app = application as DailyDiaryApp
-        val prefs = app.preferences
         setContent {
             val vm: DiaryViewModel = viewModel(
                 factory = DiaryViewModel.factory(app.database, prefs, app.applicationContext)
@@ -100,6 +117,11 @@ class MainActivity : FragmentActivity() {
             val themeStyle by vm.themeStyle.collectAsState()
             val themeMode by vm.themeMode.collectAsState()
             val biometricEnabled by vm.biometricEnabled.collectAsState()
+            val screenPrivacyEnabled by vm.screenPrivacyEnabled.collectAsState()
+
+            LaunchedEffect(screenPrivacyEnabled) {
+                applyScreenPrivacy(screenPrivacyEnabled)
+            }
 
             val selectedMoodEntity = remember(composer.selectedMoodKey, moods) {
                 moods.firstOrNull { it.key == composer.selectedMoodKey }
@@ -203,6 +225,7 @@ private fun CosmicDiaryRoot(
 
     val composer by viewModel.composer.collectAsState()
     val entries by viewModel.entries.collectAsState()
+    val trashedEntries by viewModel.trashedEntries.collectAsState()
     val moods by viewModel.moods.collectAsState()
     val activities by viewModel.activities.collectAsState()
     val goalProgressList by viewModel.goalProgressList.collectAsState()
@@ -218,6 +241,7 @@ private fun CosmicDiaryRoot(
     val themeStyle by viewModel.themeStyle.collectAsState()
     val themeMode by viewModel.themeMode.collectAsState()
     val biometricEnabled by viewModel.biometricEnabled.collectAsState()
+    val screenPrivacyEnabled by viewModel.screenPrivacyEnabled.collectAsState()
     val backupStatus by viewModel.backupStatus.collectAsState()
 
     val today = rememberCurrentDate()
@@ -349,10 +373,14 @@ private fun CosmicDiaryRoot(
                         themeStyle = themeStyle,
                         themeMode = themeMode,
                         biometricEnabled = biometricEnabled,
+                        screenPrivacyEnabled = screenPrivacyEnabled,
+                        trashedCount = trashedEntries.size,
                         backupStatus = backupStatus,
                         onThemeStyleChange = viewModel::setThemeStyle,
                         onThemeModeChange = viewModel::setThemeMode,
                         onBiometricChange = viewModel::setBiometricEnabled,
+                        onScreenPrivacyChange = viewModel::setScreenPrivacyEnabled,
+                        onOpenTrash = { navController.navigate(TRASH_ROUTE) },
                         onRefreshWidget = viewModel::refreshWidget,
                         onSmartReminderEnabledChange = viewModel::setSmartReminderEnabled,
                         onSmartReminderTimeChange = viewModel::setSmartReminderTime,
@@ -372,20 +400,31 @@ private fun CosmicDiaryRoot(
                         onToggleReminder = viewModel::toggleReminder,
                         onDeleteReminder = viewModel::deleteReminder,
                         onExportJson = { viewModel.exportBackupJson() },
-                        onWriteBackupZip = { stream -> viewModel.writeBackupZip(stream) },
-                        onCreateBackupZipShareUri = { viewModel.createShareableBackupZipUri() },
+                        onWriteBackupZip = { stream, passphrase -> viewModel.writeBackupZip(stream, passphrase) },
+                        onCreateBackupZipShareUri = { passphrase -> viewModel.createShareableBackupZipUri(passphrase) },
                         onImportJson = { json -> viewModel.importBackupJson(json) },
-                        onImportBackupStream = { stream -> viewModel.importBackupFromStream(stream) },
+                        onImportBackupStream = { stream, passphrase -> viewModel.importBackupFromStream(stream, passphrase) },
                         onExportCsv = { viewModel.exportCsv() },
                         onExportMarkdown = { range: ExportDateRange -> viewModel.exportMarkdown(range) },
                         onWritePdf = { stream, range: ExportDateRange -> viewModel.writePdfReport(stream, range) },
                         bottomContentPadding = bottomContentPadding
                     )
                 }
+                composable(TRASH_ROUTE) {
+                    TrashScreen(
+                        trashedEntries = trashedEntries,
+                        moods = moods,
+                        onBack = { navController.popBackStack() },
+                        onRestore = viewModel::restoreFromTrash,
+                        onDeletePermanently = viewModel::deleteEntryPermanently,
+                        onEmptyTrash = viewModel::emptyTrash,
+                        bottomContentPadding = navBarBottomPadding + 28.dp
+                    )
+                }
             }
 
             AnimatedVisibility(
-                visible = !isImeVisible,
+                visible = !isImeVisible && currentRoute != TRASH_ROUTE,
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 },
                 modifier = Modifier.align(Alignment.BottomCenter)

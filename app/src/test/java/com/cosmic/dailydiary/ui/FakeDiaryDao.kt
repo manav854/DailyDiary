@@ -38,14 +38,26 @@ class FakeDiaryDao : DiaryDao {
     private fun sortedReminders(list: List<ReminderEntity>): List<ReminderEntity> =
         list.sortedWith(compareBy<ReminderEntity> { it.hour }.thenBy { it.minute }.thenBy { it.id })
 
+    private fun sortedTrashed(list: List<DiaryEntry>): List<DiaryEntry> =
+        list.sortedWith(compareByDescending<DiaryEntry> { it.deletedAt ?: 0L }.thenByDescending { it.createdAt })
+
     override fun observeAllEntries(): Flow<List<DiaryEntry>> =
-        entriesFlow.map(::sortedEntries)
+        entriesFlow.map { list -> sortedEntries(list.filter { it.deletedAt == null }) }
 
     override suspend fun getAllEntriesOnce(): List<DiaryEntry> =
-        sortedEntries(entriesFlow.value)
+        sortedEntries(entriesFlow.value.filter { it.deletedAt == null })
 
     override suspend fun getEntriesByDate(date: String): List<DiaryEntry> =
-        sortedEntries(entriesFlow.value.filter { it.date == date })
+        sortedEntries(entriesFlow.value.filter { it.date == date && it.deletedAt == null })
+
+    override fun observeTrashedEntries(): Flow<List<DiaryEntry>> =
+        entriesFlow.map { list -> sortedTrashed(list.filter { it.deletedAt != null }) }
+
+    override suspend fun getTrashedEntriesOnce(): List<DiaryEntry> =
+        sortedTrashed(entriesFlow.value.filter { it.deletedAt != null })
+
+    override suspend fun getAllEntriesIncludingTrashOnce(): List<DiaryEntry> =
+        sortedEntries(entriesFlow.value)
 
     override suspend fun getEntryById(id: Long): DiaryEntry? =
         entriesFlow.value.firstOrNull { it.id == id }
@@ -67,6 +79,22 @@ class FakeDiaryDao : DiaryDao {
 
     override suspend fun insertAllEntries(entries: List<DiaryEntry>) {
         entries.forEach { upsertEntry(it) }
+    }
+
+    override suspend fun softDeleteEntry(id: Long, deletedAt: Long) {
+        entriesFlow.value = entriesFlow.value.map { entry ->
+            if (entry.id == id) entry.copy(deletedAt = deletedAt) else entry
+        }
+    }
+
+    override suspend fun restoreEntry(id: Long) {
+        entriesFlow.value = entriesFlow.value.map { entry ->
+            if (entry.id == id) entry.copy(deletedAt = null) else entry
+        }
+    }
+
+    override suspend fun emptyTrash() {
+        entriesFlow.value = entriesFlow.value.filter { it.deletedAt == null }
     }
 
     override suspend fun deleteEntry(entry: DiaryEntry) {

@@ -52,7 +52,7 @@ class BackupManagerTest {
         val json = BackupManager.exportToJson(entries, activities, exportedAt)
         val root = JSONObject(json)
         assertEquals("DailyDiary", root.getString("app"))
-        assertEquals(5, root.getInt("version"))
+        assertEquals(6, root.getInt("version"))
         assertEquals(exportedAt, root.getLong("exportedAt"))
 
         val imported = BackupManager.importFromJson(json)
@@ -471,5 +471,28 @@ class BackupManagerTest {
         assertEquals(0L, parsed[1].audioDurationMs)
         assertEquals("ok.m4a", parsed[2].audioMemoPath)
         assertEquals(0L, parsed[2].audioDurationMs)
+    }
+
+    @Test
+    fun exportAndImportV6_roundTripsDeletedAtAndDefaultsLegacyToNull() {
+        val trashedAt = 1_795_000_000_000L
+        val entries = listOf(
+            DiaryEntry(date = "2027-01-01", moodLevel = 5, activitiesCsv = "", prompt = "", note = "active", deletedAt = null),
+            DiaryEntry(date = "2026-12-28", moodLevel = 2, activitiesCsv = "", prompt = "", note = "trashed", deletedAt = trashedAt)
+        )
+        val json = BackupManager.exportToJson(entries, emptyList(), exportedAt = 99_000L)
+        val imported = BackupManager.importFromJson(json).entries.associateBy { it.note }
+        assertEquals(null, imported["active"]?.deletedAt)
+        assertEquals(trashedAt, imported["trashed"]?.deletedAt)
+
+        val v5Json = """
+            {
+              "version": 5,
+              "entries": [
+                { "date": "2026-12-25", "moodLevel": 4, "note": "legacy" }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(null, BackupManager.importFromJson(v5Json).entries.single().deletedAt)
     }
 }

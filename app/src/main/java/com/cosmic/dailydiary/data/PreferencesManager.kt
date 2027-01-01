@@ -77,6 +77,10 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean(KEY_BIOMETRIC_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, value).apply()
 
+    var screenPrivacyEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREEN_PRIVACY_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_SCREEN_PRIVACY_ENABLED, value).apply()
+
     var reminderEnabled: Boolean
         get() = prefs.getBoolean(KEY_REMINDER_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_REMINDER_ENABLED, value).apply()
@@ -189,6 +193,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_DEFAULT_MOODS_SEEDED = "default_moods_seeded"
         private const val KEY_LEGACY_REMINDER_MIGRATED = "legacy_reminder_migrated"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
+        private const val KEY_SCREEN_PRIVACY_ENABLED = "screen_privacy_enabled"
         private const val KEY_REMINDER_ENABLED = "reminder_enabled"
         private const val KEY_REMINDER_HOUR = "reminder_hour"
         private const val KEY_REMINDER_MINUTE = "reminder_minute"

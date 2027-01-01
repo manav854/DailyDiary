@@ -67,10 +67,13 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -111,6 +114,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -124,6 +128,8 @@ import com.cosmic.dailydiary.BuildConfig
 import com.cosmic.dailydiary.data.ActivityCategory
 import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.AppThemeStyle
+import com.cosmic.dailydiary.data.BackupCrypto
+import com.cosmic.dailydiary.data.BackupFileFormat
 import com.cosmic.dailydiary.data.BackupManager
 import com.cosmic.dailydiary.data.BugReportHelper
 import com.cosmic.dailydiary.data.DiaryEntry
@@ -140,6 +146,7 @@ import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.data.UpdateCheckResult
 import com.cosmic.dailydiary.data.UpdateChecker
 import com.cosmic.dailydiary.data.UpdateInfo
+import com.cosmic.dailydiary.data.WrongBackupPasswordException
 import com.cosmic.dailydiary.security.BiometricHelper
 import com.cosmic.dailydiary.ui.BackupStatus
 import com.cosmic.dailydiary.ui.DiaryViewModel
@@ -162,11 +169,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.UUID
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -207,10 +218,14 @@ fun SettingsScreen(
     themeStyle: AppThemeStyle,
     themeMode: ThemeMode,
     biometricEnabled: Boolean,
+    screenPrivacyEnabled: Boolean = false,
+    trashedCount: Int = 0,
     backupStatus: BackupStatus,
     onThemeStyleChange: (AppThemeStyle) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onBiometricChange: (Boolean) -> Unit,
+    onScreenPrivacyChange: (Boolean) -> Unit = {},
+    onOpenTrash: () -> Unit = {},
     onRefreshWidget: () -> Unit = {},
     onSmartReminderEnabledChange: (Boolean) -> Unit = {},
     onSmartReminderTimeChange: (Int, Int) -> Unit = { _, _ -> },
@@ -230,10 +245,10 @@ fun SettingsScreen(
     onToggleReminder: (ReminderEntity, Boolean) -> Unit,
     onDeleteReminder: (ReminderEntity) -> Unit,
     onExportJson: suspend () -> String,
-    onWriteBackupZip: suspend (OutputStream) -> Unit = {},
-    onCreateBackupZipShareUri: suspend () -> Uri = { throw IllegalStateException("ZIP export unavailable") },
+    onWriteBackupZip: suspend (OutputStream, String?) -> Unit = { _, _ -> },
+    onCreateBackupZipShareUri: suspend (String?) -> Pair<Uri, String> = { throw IllegalStateException("Backup export unavailable") },
     onImportJson: suspend (String) -> Result<Pair<Int, Int>>,
-    onImportBackupStream: suspend (InputStream) -> Result<DiaryViewModel.RestoreSummary> = { stream ->
+    onImportBackupStream: suspend (InputStream, String?) -> Result<DiaryViewModel.RestoreSummary> = { stream, _ ->
         val text = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         onImportJson(text).map { (entriesCount, actsCount) ->
             DiaryViewModel.RestoreSummary(entriesCount, actsCount)
@@ -267,6 +282,13 @@ fun SettingsScreen(
     var showExportEntriesDialog by remember { mutableStateOf(false) }
     var pendingExportRange by remember { mutableStateOf<ExportDateRange>(ExportDateRange.All) }
 
+    var showExportPasswordDialog by remember { mutableStateOf(false) }
+    var exportIsDriveShare by remember { mutableStateOf(true) }
+    var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedRestoreFile by remember { mutableStateOf<File?>(null) }
+    var encryptedRestoreError by remember { mutableStateOf<String?>(null) }
+    var isUnlockingBackup by remember { mutableStateOf(false) }
+
     var pinEnabled by remember { mutableStateOf(preferences.pinEnabled && preferences.hasPin()) }
     var showSetPinDialog by remember { mutableStateOf(false) }
 
@@ -297,6 +319,30 @@ fun SettingsScreen(
         ).show()
     }
 
+    fun showRestoreSuccess(summary: DiaryViewModel.RestoreSummary) {
+        val parts = mutableListOf(
+            "${summary.insertedEntryCount} new entries",
+            "${summary.activityCount} activities"
+        )
+        if (summary.restoredPhotoCount > 0) {
+            parts.add("${summary.restoredPhotoCount} photos")
+        }
+        if (summary.restoredAudioCount > 0) {
+            parts.add("${summary.restoredAudioCount} audio memos")
+        }
+        showFeedback("Restored ${parts.joinToString(", ")}!")
+    }
+
+    fun clearPendingEncryptedRestore() {
+        val stale = pendingEncryptedRestoreFile
+        pendingEncryptedRestoreFile = null
+        encryptedRestoreError = null
+        isUnlockingBackup = false
+        if (stale != null) {
+            runCatching { if (stale.exists()) stale.delete() }
+        }
+    }
+
     fun showDetailedError(title: String, prefix: String, error: Throwable) {
         banner = SettingsBanner(friendlyError(prefix, error), isError = true)
         backupErrorInfo = BackupErrorInfo(
@@ -304,6 +350,14 @@ fun SettingsScreen(
             description = "$prefix. Exact error details:",
             detail = formatDetailedError(error)
         )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingEncryptedRestoreFile?.let { file ->
+                runCatching { if (file.exists()) file.delete() }
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -340,11 +394,7 @@ fun SettingsScreen(
         }
     }
 
-    // SAF ZIP Backup Export (JSON + photos + audio memos)
-    val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun writeBackupToDestination(uri: Uri, passphrase: String?) {
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -352,16 +402,17 @@ fun SettingsScreen(
                         ?: context.contentResolver.openOutputStream(uri)
                         ?: throw IOException("Unable to open destination file")
                     stream.use { out ->
-                        onWriteBackupZip(out)
+                        onWriteBackupZip(out, passphrase)
                         out.flush()
                     }
                 }
             }.onSuccess {
                 onExternalBackupSaved()
                 val isDrive = uri.authority?.contains("docs", ignoreCase = true) == true
+                val label = if (!passphrase.isNullOrEmpty()) "Encrypted backup (.ddbackup)" else "ZIP backup (with media)"
                 showFeedback(
-                    if (isDrive) "ZIP backup (with media) saved to Google Drive!"
-                    else "ZIP backup (with media) exported successfully!"
+                    if (isDrive) "$label saved to Google Drive!"
+                    else "$label exported successfully!"
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -370,7 +421,29 @@ fun SettingsScreen(
         }
     }
 
-    // SAF Restore (supports v1.5+ .zip with media AND legacy v1.1-v1.4 plain .json)
+    // SAF Unencrypted ZIP Backup Export
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val passphrase = pendingExportPassphrase
+        pendingExportPassphrase = null
+        if (uri != null) {
+            writeBackupToDestination(uri, passphrase)
+        }
+    }
+
+    // SAF Encrypted DDBACKUP Export
+    val createEncryptedDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val passphrase = pendingExportPassphrase
+        pendingExportPassphrase = null
+        if (uri != null) {
+            writeBackupToDestination(uri, passphrase)
+        }
+    }
+
+    // SAF Restore (auto-detects v1.6+ encrypted .ddbackup, v1.5+ .zip, and legacy v1.1-v1.4 plain .json)
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -380,22 +453,30 @@ fun SettingsScreen(
                 withContext(Dispatchers.IO) {
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw IOException("Unable to open selected backup file")
-                    input.use { stream ->
-                        onImportBackupStream(stream).getOrThrow()
+                    input.use { raw ->
+                        val buffered = BufferedInputStream(raw, 16 * 1024)
+                        val format = BackupCrypto.peekFormat(buffered)
+                        if (format == BackupFileFormat.ENCRYPTED_DDBK1) {
+                            val dir = BackupManager.getPendingRestoreDir(context)
+                            val staged = File(dir, "pending_${UUID.randomUUID().toString().take(8)}.ddbackup")
+                            FileOutputStream(staged).use { out ->
+                                buffered.copyTo(out)
+                                out.flush()
+                            }
+                            staged to null
+                        } else {
+                            val summary = onImportBackupStream(buffered, null).getOrThrow()
+                            null to summary
+                        }
                     }
                 }
-            }.onSuccess { summary ->
-                val parts = mutableListOf(
-                    "${summary.insertedEntryCount} new entries",
-                    "${summary.activityCount} activities"
-                )
-                if (summary.restoredPhotoCount > 0) {
-                    parts.add("${summary.restoredPhotoCount} photos")
+            }.onSuccess { (stagedEncrypted, summary) ->
+                if (stagedEncrypted != null) {
+                    clearPendingEncryptedRestore()
+                    pendingEncryptedRestoreFile = stagedEncrypted
+                } else if (summary != null) {
+                    showRestoreSuccess(summary)
                 }
-                if (summary.restoredAudioCount > 0) {
-                    parts.add("${summary.restoredAudioCount} audio memos")
-                }
-                showFeedback("Restored ${parts.joinToString(", ")}!")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 showDetailedError("Restore Failed", "Could not restore your backup", err)
@@ -665,6 +746,100 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Change PIN", color = palette.textPrimary) }
+            }
+
+            HorizontalDivider(color = palette.borderSubtle.copy(alpha = 0.6f))
+
+            // Screen Privacy (FLAG_SECURE) toggle
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Icon(Icons.Rounded.Security, contentDescription = null, tint = if (screenPrivacyEnabled) accent else palette.textMuted, modifier = Modifier.size(22.dp))
+                    Column {
+                        Text("Screen Privacy", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Text("Blocks screenshots & hides Recent Apps preview", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    }
+                }
+                Switch(
+                    checked = screenPrivacyEnabled,
+                    onCheckedChange = { enabled ->
+                        onScreenPrivacyChange(enabled)
+                        banner = SettingsBanner(
+                            if (enabled) "Screen privacy enabled (FLAG_SECURE on)"
+                            else "Screen privacy disabled"
+                        )
+                    },
+                    colors = SwitchDefaults.colors(checkedThumbColor = palette.onAccent, checkedTrackColor = accent, uncheckedThumbColor = palette.textSecondary, uncheckedTrackColor = palette.glassChipFill)
+                )
+            }
+
+            // 30-Day Recently Deleted Trash Bin row
+            Surface(
+                color = palette.glassChipFill,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(0.75.dp, palette.borderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenTrash)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Recently Deleted",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "30-day Trash Bin & media recovery",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (trashedCount > 0) {
+                            Surface(
+                                color = accent.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "$trashedCount",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Open Recently Deleted",
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -951,32 +1126,11 @@ fun SettingsScreen(
                 }
             }
 
-            // Primary: Save to Google Drive (ZIP with JSON + photos + audio memos) via FileProvider + Android Share Sheet
+            // Primary: Save to Google Drive (plain .zip or AES-256-GCM .ddbackup) via FileProvider + Android Share Sheet
             Button(
                 onClick = {
-                    scope.launch {
-                        runCatching {
-                            val backupFileName = "DailyDiary_Backup_${LocalDate.now()}.zip"
-                            val uri = onCreateBackupZipShareUri()
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/zip"
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
-                                putExtra(Intent.EXTRA_TITLE, backupFileName)
-                                clipData = ClipData.newRawUri("DailyDiary Backup", uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            val chooser = Intent.createChooser(sendIntent, "Save $backupFileName to Google Drive").apply {
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(chooser)
-                        }.onSuccess {
-                            showFeedback("Tap \"Drive\" in the Share Sheet and choose a folder to save your ZIP backup.")
-                        }.onFailure { err ->
-                            if (err is CancellationException) throw err
-                            showDetailedError("Export Failed", "Could not share backup to Google Drive", err)
-                        }
-                    }
+                    exportIsDriveShare = true
+                    showExportPasswordDialog = true
                 },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = palette.onAccent),
@@ -987,15 +1141,12 @@ fun SettingsScreen(
                 Text("Save to Google Drive", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
-            // Secondary: SAF Export File (.zip) & Restore from Backup (.zip or legacy .json)
+            // Secondary: SAF Export (.zip or encrypted .ddbackup) & Restore (.ddbackup / .zip / legacy .json)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = {
-                        runCatching {
-                            createDocumentLauncher.launch("DailyDiary_Backup_${LocalDate.now()}.zip")
-                        }.onFailure { err ->
-                            showDetailedError("Export Failed", "Could not open file picker", err)
-                        }
+                        exportIsDriveShare = false
+                        showExportPasswordDialog = true
                     },
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -1004,13 +1155,15 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Export ZIP", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Export Backup", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
                     onClick = {
                         runCatching {
-                            openDocumentLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
+                            openDocumentLauncher.launch(
+                                arrayOf("application/zip", "application/json", "application/octet-stream", "*/*")
+                            )
                         }.onFailure { err ->
                             showDetailedError("Restore Failed", "Could not open file picker", err)
                         }
@@ -1420,6 +1573,88 @@ fun SettingsScreen(
             onSave = { label, h, m ->
                 onUpdateReminder(rem.copy(label = label, hour = h, minute = m))
                 banner = SettingsBanner("Updated \"$label\" to ${formatTime(h, m)}")
+            }
+        )
+    }
+
+    if (showExportPasswordDialog) {
+        BackupExportPasswordDialog(
+            isDriveShare = exportIsDriveShare,
+            onDismiss = { showExportPasswordDialog = false },
+            onConfirm = { passphrase ->
+                showExportPasswordDialog = false
+                if (exportIsDriveShare) {
+                    scope.launch {
+                        runCatching {
+                            val (uri, backupFileName) = onCreateBackupZipShareUri(passphrase)
+                            val mime = if (!passphrase.isNullOrEmpty()) "application/octet-stream" else "application/zip"
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = mime
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, "DailyDiary Backup (${LocalDate.now()})")
+                                putExtra(Intent.EXTRA_TITLE, backupFileName)
+                                clipData = ClipData.newRawUri("DailyDiary Backup", uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = Intent.createChooser(sendIntent, "Save $backupFileName to Google Drive").apply {
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(chooser)
+                        }.onSuccess {
+                            val desc = if (!passphrase.isNullOrEmpty()) "encrypted .ddbackup" else "ZIP backup"
+                            showFeedback("Tap \"Drive\" in the Share Sheet and choose a folder to save your $desc.")
+                        }.onFailure { err ->
+                            if (err is CancellationException) throw err
+                            showDetailedError("Export Failed", "Could not share backup to Google Drive", err)
+                        }
+                    }
+                } else {
+                    pendingExportPassphrase = passphrase
+                    runCatching {
+                        if (!passphrase.isNullOrEmpty()) {
+                            createEncryptedDocumentLauncher.launch("DailyDiary_Backup_${LocalDate.now()}.ddbackup")
+                        } else {
+                            createDocumentLauncher.launch("DailyDiary_Backup_${LocalDate.now()}.zip")
+                        }
+                    }.onFailure { err ->
+                        pendingExportPassphrase = null
+                        showDetailedError("Export Failed", "Could not open file picker", err)
+                    }
+                }
+            }
+        )
+    }
+
+    pendingEncryptedRestoreFile?.let { encFile ->
+        UnlockEncryptedBackupDialog(
+            errorMessage = encryptedRestoreError,
+            isUnlocking = isUnlockingBackup,
+            onDismiss = { clearPendingEncryptedRestore() },
+            onUnlock = { passphrase ->
+                if (isUnlockingBackup) return@UnlockEncryptedBackupDialog
+                isUnlockingBackup = true
+                encryptedRestoreError = null
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            encFile.inputStream().use { input ->
+                                onImportBackupStream(input, passphrase).getOrThrow()
+                            }
+                        }
+                    }.onSuccess { summary ->
+                        clearPendingEncryptedRestore()
+                        showRestoreSuccess(summary)
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        isUnlockingBackup = false
+                        if (err is WrongBackupPasswordException) {
+                            encryptedRestoreError = err.message ?: "Incorrect password — please try again."
+                        } else {
+                            clearPendingEncryptedRestore()
+                            showDetailedError("Restore Failed", "Could not restore your encrypted backup", err)
+                        }
+                    }
+                }
             }
         )
     }
@@ -2227,6 +2462,211 @@ private fun ExportEntriesDialog(
             DatePicker(state = state)
         }
     }
+}
+
+@Composable
+private fun BackupExportPasswordDialog(
+    isDriveShare: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (passphrase: String?) -> Unit
+) {
+    val palette = LocalDiaryPalette.current
+    val accent = LocalAccentColor.current
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val hasPassword = password.isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        title = {
+            Text(
+                text = if (isDriveShare) "Save Backup to Drive" else "Export Backup File",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Leave blank to export a standard .zip backup (with photos & voice memos), or enter a passphrase to encrypt it with AES-256-GCM as .ddbackup.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        errorText = null
+                    },
+                    label = { Text("Optional password") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                                tint = palette.textSecondary
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (hasPassword) {
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = {
+                            confirmPassword = it
+                            errorText = null
+                        },
+                        label = { Text("Confirm password") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = palette.borderSubtle,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Keep this password safe — encrypted backups cannot be recovered without it.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textMuted
+                    )
+                }
+                errorText?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Mood.AWFUL.readableColor(palette.isDark)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (password.isEmpty()) {
+                        onConfirm(null)
+                    } else if (password.length < 4) {
+                        errorText = "Use at least 4 characters (or leave blank for unencrypted ZIP)."
+                    } else if (password != confirmPassword) {
+                        errorText = "Passwords do not match."
+                    } else {
+                        onConfirm(password)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = palette.onAccent)
+            ) {
+                Text(if (hasPassword) "Encrypt & Export" else "Export ZIP", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = palette.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun UnlockEncryptedBackupDialog(
+    errorMessage: String?,
+    isUnlocking: Boolean,
+    onDismiss: () -> Unit,
+    onUnlock: (String) -> Unit
+) {
+    val palette = LocalDiaryPalette.current
+    val accent = LocalAccentColor.current
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isUnlocking) onDismiss() },
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        title = { Text("Encrypted Backup", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Enter the password used to encrypt this DailyDiary backup (.ddbackup).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Backup password") },
+                    singleLine = true,
+                    enabled = !isUnlocking,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                                tint = palette.textSecondary
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.borderSubtle,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isUnlocking) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
+                        Text("Decrypting & restoring…", style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                    }
+                }
+                errorMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Mood.AWFUL.readableColor(palette.isDark)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onUnlock(password) },
+                enabled = password.isNotEmpty() && !isUnlocking,
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = palette.onAccent)
+            ) {
+                Text("Unlock & Restore", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isUnlocking) {
+                Text("Cancel", color = palette.textSecondary)
+            }
+        }
+    )
 }
 
 private fun formatTime(hour24: Int, minute: Int): String {

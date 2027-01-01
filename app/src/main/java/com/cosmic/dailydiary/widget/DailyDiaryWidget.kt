@@ -96,7 +96,8 @@ class QuickMoodLogAction : ActionCallback {
             dao.upsertEntry(entry)
             if (prefs.autoBackupEnabled) {
                 runCatching {
-                    val allEntries = dao.getAllEntriesOnce()
+                    val allEntries = dao.getAllEntriesIncludingTrashOnce()
+                    val activeCount = allEntries.count { !it.isTrashed }
                     BackupManager.saveLocalAutoBackup(
                         context = appContext,
                         entries = allEntries,
@@ -107,7 +108,7 @@ class QuickMoodLogAction : ActionCallback {
                         reminders = dao.getAllRemindersOnce()
                     )
                     prefs.lastBackupTimestamp = now
-                    prefs.lastBackupEntryCount = allEntries.size
+                    prefs.lastBackupEntryCount = activeCount
                 }
             }
         }

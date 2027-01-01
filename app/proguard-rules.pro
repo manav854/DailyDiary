@@ -11,6 +11,11 @@
 -keep class com.cosmic.dailydiary.data.GoalEntity { *; }
 -keep class com.cosmic.dailydiary.data.ReminderEntity { *; }
 -keep class com.cosmic.dailydiary.data.BackupManager { *; }
+-keep class com.cosmic.dailydiary.data.BackupCrypto { *; }
+-keep class com.cosmic.dailydiary.data.BackupFileFormat { *; }
+-keep class com.cosmic.dailydiary.data.WrongBackupPasswordException { *; }
+-keep class com.cosmic.dailydiary.data.TrashUtils { *; }
+-keep class com.cosmic.dailydiary.data.TrashCleanupHelper { *; }
 -keep class com.cosmic.dailydiary.data.MediaFileUtils { *; }
 -keep class com.cosmic.dailydiary.data.PhotoStorageManager { *; }
 -keep class com.cosmic.dailydiary.data.AudioMemoManager { *; }
