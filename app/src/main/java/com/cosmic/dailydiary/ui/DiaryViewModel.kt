@@ -20,12 +20,16 @@ import com.cosmic.dailydiary.data.GoalEntity
 import com.cosmic.dailydiary.data.GoalPeriod
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
+import com.cosmic.dailydiary.data.OnThisDayHelper
+import com.cosmic.dailydiary.data.OnThisDayMemory
 import com.cosmic.dailydiary.data.PhotoStorageManager
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ReminderEntity
+import com.cosmic.dailydiary.data.TagUtils
 import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.data.WritingTemplate
 import com.cosmic.dailydiary.notifications.ReminderScheduler
+import com.cosmic.dailydiary.notifications.SmartReminderScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -60,6 +65,7 @@ data class ComposerState(
     val selectedMood: Mood? = null,
     val selectedMoodKey: String = "",
     val selectedActivityKeys: Set<String> = emptySet(),
+    val selectedTags: Set<String> = emptySet(),
     val selectedTemplate: WritingTemplate = WritingTemplate.KURZGESAGT,
     val prompt: String = CosmicPrompts.promptForDate(LocalDate.now()),
     val note: String = "",
@@ -172,6 +178,15 @@ class DiaryViewModel(
     private val _biometricEnabled = MutableStateFlow(preferences.biometricEnabled)
     val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
 
+    private val _smartReminderEnabled = MutableStateFlow(preferences.smartReminderEnabled)
+    val smartReminderEnabled: StateFlow<Boolean> = _smartReminderEnabled.asStateFlow()
+
+    private val _smartReminderHour = MutableStateFlow(preferences.smartReminderHour)
+    val smartReminderHour: StateFlow<Int> = _smartReminderHour.asStateFlow()
+
+    private val _smartReminderMinute = MutableStateFlow(preferences.smartReminderMinute)
+    val smartReminderMinute: StateFlow<Int> = _smartReminderMinute.asStateFlow()
+
     private val _backupStatus = MutableStateFlow(
         BackupStatus(
             autoBackupEnabled = preferences.autoBackupEnabled,
@@ -195,6 +210,20 @@ class DiaryViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val reminders: StateFlow<List<ReminderEntity>> = dao.observeAllReminders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val onThisDayMemories: StateFlow<List<OnThisDayMemory>> = combine(
+        entries,
+        _currentDate
+    ) { entryList, today ->
+        OnThisDayHelper.findMemories(entryList, today)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val availableTags: StateFlow<List<Pair<String, Int>>> = entries
+        .map { entryList -> TagUtils.collectTagCounts(entryList) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val goalProgressList: StateFlow<List<GoalProgress>> = combine(
@@ -224,6 +253,15 @@ class DiaryViewModel(
         viewModelScope.launch {
             ensureDefaultDataSeeded()
             migrateLegacyReminderIfNeeded()
+            if (preferences.smartReminderEnabled) {
+                runCatching {
+                    SmartReminderScheduler.scheduleDaily(
+                        appContext,
+                        preferences.smartReminderHour,
+                        preferences.smartReminderMinute
+                    )
+                }
+            }
             if (preferences.autoBackupEnabled && !BackupManager.hasLocalAutoBackup(appContext)) {
                 val existingEntries = dao.getAllEntriesOnce()
                 if (existingEntries.isNotEmpty()) {
@@ -285,6 +323,7 @@ class DiaryViewModel(
                 state.date == previousToday &&
                 state.note.isEmpty() &&
                 state.selectedActivityKeys.isEmpty() &&
+                state.selectedTags.isEmpty() &&
                 state.attachedPhotos.isEmpty()
             if (isUntouchedIdleDraft) {
                 state.copy(
@@ -319,6 +358,36 @@ class DiaryViewModel(
     fun setBiometricEnabled(enabled: Boolean) {
         preferences.biometricEnabled = enabled
         _biometricEnabled.value = enabled
+    }
+
+    fun setSmartReminderEnabled(enabled: Boolean) {
+        preferences.smartReminderEnabled = enabled
+        _smartReminderEnabled.value = enabled
+        runCatching {
+            if (enabled) {
+                SmartReminderScheduler.scheduleDaily(
+                    appContext,
+                    _smartReminderHour.value,
+                    _smartReminderMinute.value
+                )
+            } else {
+                SmartReminderScheduler.cancel(appContext)
+            }
+        }
+    }
+
+    fun setSmartReminderTime(hour: Int, minute: Int) {
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
+        preferences.smartReminderHour = safeHour
+        preferences.smartReminderMinute = safeMinute
+        _smartReminderHour.value = safeHour
+        _smartReminderMinute.value = safeMinute
+        if (_smartReminderEnabled.value) {
+            runCatching {
+                SmartReminderScheduler.scheduleDaily(appContext, safeHour, safeMinute)
+            }
+        }
     }
 
     fun setAutoBackupEnabled(enabled: Boolean) {
@@ -413,6 +482,37 @@ class DiaryViewModel(
         }
     }
 
+    fun addTag(rawTag: String) {
+        val normalized = TagUtils.normalizeTag(rawTag) ?: return
+        _composer.update { state ->
+            state.copy(
+                selectedTags = state.selectedTags + normalized,
+                savedBannerMessage = null
+            )
+        }
+    }
+
+    fun removeTag(tag: String) {
+        val normalized = TagUtils.normalizeTag(tag) ?: return
+        _composer.update { state ->
+            state.copy(
+                selectedTags = state.selectedTags - normalized,
+                savedBannerMessage = null
+            )
+        }
+    }
+
+    fun toggleTag(rawTag: String) {
+        val normalized = TagUtils.normalizeTag(rawTag) ?: return
+        _composer.update { state ->
+            val next = state.selectedTags.toMutableSet()
+            if (!next.add(normalized)) {
+                next.remove(normalized)
+            }
+            state.copy(selectedTags = next, savedBannerMessage = null)
+        }
+    }
+
     fun applyTemplate(template: WritingTemplate, replaceExisting: Boolean = false) {
         _composer.update { state ->
             val newPrompt = when (template) {
@@ -494,17 +594,22 @@ class DiaryViewModel(
                     }
                 }
                 val now = System.currentTimeMillis()
+                val trimmedNote = state.note.trim()
+                val mergedTagsCsv = TagUtils.formatTagsCsv(
+                    TagUtils.mergeTags(state.selectedTags, trimmedNote)
+                )
                 val entry = DiaryEntry(
                     id = state.editingEntryId ?: 0L,
                     date = state.date.toString(),
                     moodLevel = mood.level,
                     activitiesCsv = state.selectedActivityKeys.joinToString(","),
                     prompt = state.prompt,
-                    note = state.note.trim(),
+                    note = trimmedNote,
                     createdAt = if (isEditing) state.createdAt else now,
                     photoPathsCsv = state.attachedPhotos.joinToString(","),
                     customMoodKey = state.selectedMoodKey.ifBlank { mood.name },
-                    templateId = state.selectedTemplate.name
+                    templateId = state.selectedTemplate.name,
+                    tagsCsv = mergedTagsCsv
                 )
                 runCatching {
                     dao.upsertEntry(entry)
@@ -536,6 +641,7 @@ class DiaryViewModel(
                         current.createdAt == state.createdAt &&
                         current.note == state.note &&
                         current.selectedActivityKeys == state.selectedActivityKeys &&
+                        current.selectedTags == state.selectedTags &&
                         current.attachedPhotos == state.attachedPhotos
                     if (stillSameDraft) {
                         ComposerState(
@@ -544,6 +650,7 @@ class DiaryViewModel(
                             selectedMood = mood,
                             selectedMoodKey = state.selectedMoodKey.ifBlank { mood.name },
                             selectedActivityKeys = emptySet(),
+                            selectedTags = emptySet(),
                             selectedTemplate = WritingTemplate.KURZGESAGT,
                             prompt = CosmicPrompts.promptForDate(today),
                             note = "",
@@ -569,6 +676,7 @@ class DiaryViewModel(
             selectedMood = entry.mood,
             selectedMoodKey = entry.customMoodKey.ifBlank { entry.mood.name },
             selectedActivityKeys = entry.activityKeys.toSet(),
+            selectedTags = entry.tags.toSet(),
             selectedTemplate = WritingTemplate.fromName(entry.templateId),
             prompt = entry.prompt.ifBlank { CosmicPrompts.promptForDate(parsedDate) },
             note = entry.note,
@@ -1025,24 +1133,39 @@ class DiaryViewModel(
             activityFilterKey: String?,
             selectedDate: LocalDate?,
             activityMap: Map<String, ActivityEntity>,
-            moodMap: Map<String, MoodEntity>
+            moodMap: Map<String, MoodEntity>,
+            tagFilter: String? = null
         ): List<DiaryEntry> {
             val needle = query.trim().lowercase(Locale.ROOT)
+            val normalizedQueryTag = if (needle.startsWith("#")) TagUtils.normalizeTag(needle) else null
+            val normalizedTagFilter = tagFilter?.let { TagUtils.normalizeTag(it) }
             val dateStr = selectedDate?.toString()
             return entries.filter { entry ->
                 if (dateStr != null && entry.date != dateStr) return@filter false
                 if (moodFilterLevel != null && entry.mood.level != moodFilterLevel) return@filter false
                 if (activityFilterKey != null && activityFilterKey !in entry.activityKeys) return@filter false
+                val entryTags = if (normalizedTagFilter != null || needle.isNotEmpty()) {
+                    entry.effectiveTags
+                } else {
+                    emptyList()
+                }
+                if (normalizedTagFilter != null && normalizedTagFilter !in entryTags) return@filter false
                 if (needle.isNotEmpty()) {
                     val moodLabel = (moodMap[entry.customMoodKey]?.label ?: entry.mood.label)
                         .lowercase(Locale.ROOT)
                     val activityText = entry.activityKeys.joinToString(" ") { key ->
                         activityMap[key]?.label ?: key
                     }.lowercase(Locale.ROOT)
+                    val matchesTag = if (normalizedQueryTag != null) {
+                        entryTags.any { it.contains(normalizedQueryTag) }
+                    } else {
+                        entryTags.any { it.contains(needle) }
+                    }
                     val matches = entry.note.lowercase(Locale.ROOT).contains(needle) ||
                         entry.prompt.lowercase(Locale.ROOT).contains(needle) ||
                         moodLabel.contains(needle) ||
-                        activityText.contains(needle)
+                        activityText.contains(needle) ||
+                        matchesTag
                     if (!matches) return@filter false
                 }
                 true

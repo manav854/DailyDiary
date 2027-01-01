@@ -49,7 +49,8 @@ class ExportManagerTest {
                 createdAt = 1_767_090_000_000L,
                 photoPathsCsv = "p1.jpg,p2.jpg",
                 customMoodKey = "MOOD_FLOW",
-                templateId = WritingTemplate.GRATITUDE.name
+                templateId = WritingTemplate.GRATITUDE.name,
+                tagsCsv = "morning,wins"
             )
         )
 
@@ -57,13 +58,13 @@ class ExportManagerTest {
         assertTrue(csv.startsWith("\uFEFF"))
         val lines = csv.removePrefix("\uFEFF").split("\r\n")
         assertEquals(
-            "id,date,time,mood_label,mood_level,activities,template,prompt,note,photo_count",
+            "id,date,time,mood_label,mood_level,activities,template,prompt,note,photo_count,tags",
             lines[0]
         )
         assertTrue(lines[1].startsWith("7,2026-12-30,"))
         assertTrue(lines[1].contains(",In Flow,5,Morning Run; Matcha Tea; UNKNOWN,GRATITUDE,What sparked curiosity?,"))
         assertTrue(lines[1].contains("\"Felt \"\"great\"\", saw birds\nand stretched.\""))
-        assertTrue(lines[1].endsWith(",2"))
+        assertTrue(lines[1].endsWith(",2,#morning #wins"))
         assertFalse(lines[1].contains("p1.jpg"))
     }
 
@@ -71,7 +72,7 @@ class ExportManagerTest {
     fun exportToCsv_emptyEntries_outputsBomAndHeaderOnly() {
         val csv = ExportManager.exportToCsv(emptyList(), emptyList(), emptyList())
         assertEquals(
-            "\uFEFFid,date,time,mood_label,mood_level,activities,template,prompt,note,photo_count\r\n",
+            "\uFEFFid,date,time,mood_label,mood_level,activities,template,prompt,note,photo_count,tags\r\n",
             csv
         )
     }

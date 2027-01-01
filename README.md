@@ -1,9 +1,22 @@
 # DailyDiary
 
-**DailyDiary** (`v1.2.4`, `applicationId: com.manav.dailydiary`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio's complete mood, activity, goals, and analytics toolkit with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, Khatabook-style Auto Backup + Google Drive backup/restore, and an in-app GitHub Releases auto-updater.
+**DailyDiary** (`v1.3.0`, `applicationId: com.manav.dailydiary`) is an offline-first native Android journaling app built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room**—combining Daylio's complete mood, activity, goals, and analytics toolkit with Kurzgesagt-inspired daily reflection prompts, Apple-style frosted glass Bento cards, a 3-way theme switcher, Khatabook-style Auto Backup + Google Drive backup/restore, and an in-app GitHub Releases auto-updater.
 
 ## Download
 Install the latest signed `app-release.apk` directly from the [GitHub Releases](../../releases) page.
+
+## What's New in v1.3.0
+- **Full-Text Search & `#Tags`**:
+  - Add optional `#tags` via quick suggestion chips, a custom `+ Tag` input, or directly inline in your reflection (auto-parsed on save).
+  - Non-destructive Room migration (`v3 → v4`) adds `tagsCsv` without touching existing entries; Google Drive JSON backup/restore (`v4`) includes `tagsCsv` and stays backward-compatible with older v1.x–v1.2.x backups.
+  - Filter Entries in the Calendar tab by keyword (note, prompt, tags, mood, activity), `#tag` chips (or tap any `#tag` pill on a card), and mood.
+- **"On This Day" Bento Card**:
+  - Frosted-glass Bento card on the Home screen surfaces entries from **1 year ago** and **1 month ago** (automatically hidden when none exist), with pager controls for multiple memories.
+  - Tap the card to revisit the full entry (mood, reflection, activities, `#tags`, photos) and optionally jump straight into editing.
+- **Smart Daily Reminder (WorkManager)**:
+  - Toggle and customize your daily reminder time with a Material 3 TimePicker in Settings.
+  - Checks Room before firing: if an entry dated today already exists, the reminder is skipped silently and tomorrow's check is scheduled.
+  - Handles Android 13+ `POST_NOTIFICATIONS` runtime permission cleanly with a direct **Open Settings** action if denied.
 
 ## What's New in v1.2.4
 - **In-App Auto Update Checker & Downloader**:
@@ -18,7 +31,7 @@ Install the latest signed `app-release.apk` directly from the [GitHub Releases](
   - Replaces generic restore failure toasts with a scrollable **Restore Failed** `AlertDialog` showing the exact exception message and a **Copy Error** button.
 
 ## Highlights from v1.2.x
-- **Locked Application ID (`com.manav.dailydiary`)**: Unified across `debug` and `release` builds with no `.debug` suffix and strictly incrementing `versionCode` (`8`).
+- **Locked Application ID (`com.manav.dailydiary`)**: Unified across `debug` and `release` builds with no `.debug` suffix and strictly incrementing `versionCode`.
 - **Report a Bug in Settings**: Opens GitHub Issues pre-filled with App Version (`versionName` & `versionCode`), Android Version, Device Model, and `"Steps to reproduce:"`.
 - **Google Drive Backup & Restore**: Primary **Save to Google Drive** button (`FileProvider` + `Intent.ACTION_SEND` Share Sheet), **Export File** (`CreateDocument("application/json")`), and **Restore from Backup** (`OpenDocument()` with `["application/json", "*/*"]`).
 - **Complete Daylio + Kurzgesagt Toolkit**: Customizable moods, 6 collapsible activity groups (24 defaults), local photo attachments (up to 4 per entry), 4 writing templates, Search & Filter, Goals & Habit Tracker tab, 12×31 Year in Pixels, Activity–Mood Correlation, 9 Milestone Badges, Biometric + PBKDF2 PIN lock, multiple daily reminders, and PDF/CSV export.

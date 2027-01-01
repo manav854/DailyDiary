@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GoalEntity::class,
         ReminderEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class DiaryDatabase : RoomDatabase() {
@@ -24,6 +24,9 @@ abstract class DiaryDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: DiaryDatabase? = null
+
+        internal const val MIGRATION_3_4_SQL =
+            "ALTER TABLE `diary_entries` ADD COLUMN `tagsCsv` TEXT NOT NULL DEFAULT ''"
 
         internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -112,6 +115,13 @@ abstract class DiaryDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Non-destructively add optional tagsCsv column for v1.3.0 #tags & search
+                db.execSQL(MIGRATION_3_4_SQL)
+            }
+        }
+
         fun getInstance(context: Context): DiaryDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -119,7 +129,7 @@ abstract class DiaryDatabase : RoomDatabase() {
                     DiaryDatabase::class.java,
                     "cosmic_daily_diary.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

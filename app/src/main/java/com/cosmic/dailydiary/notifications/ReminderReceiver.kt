@@ -196,17 +196,18 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 runCatching {
+                    val prefs = PreferencesManager(appContext)
+                    if (prefs.smartReminderEnabled) {
+                        SmartReminderScheduler.scheduleDaily(
+                            appContext,
+                            prefs.smartReminderHour,
+                            prefs.smartReminderMinute
+                        )
+                    }
                     val dao = DiaryDatabase.getInstance(appContext).diaryDao()
                     val reminders = dao.getAllRemindersOnce()
-                    if (reminders.isNotEmpty()) {
-                        reminders.filter { it.isEnabled }.forEach { reminder ->
-                            ReminderScheduler.scheduleReminder(appContext, reminder)
-                        }
-                    } else {
-                        val prefs = PreferencesManager(appContext)
-                        if (prefs.reminderEnabled) {
-                            ReminderScheduler.scheduleDaily(appContext, prefs.reminderHour, prefs.reminderMinute)
-                        }
+                    reminders.filter { it.isEnabled }.forEach { reminder ->
+                        ReminderScheduler.scheduleReminder(appContext, reminder)
                     }
                 }
             } finally {

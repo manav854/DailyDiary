@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Unarchive
@@ -69,6 +71,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +84,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -168,6 +175,9 @@ fun SettingsScreen(
     moods: List<MoodEntity>,
     activities: List<ActivityEntity>,
     reminders: List<ReminderEntity>,
+    smartReminderEnabled: Boolean = false,
+    smartReminderHour: Int = 21,
+    smartReminderMinute: Int = 0,
     themeStyle: AppThemeStyle,
     themeMode: ThemeMode,
     biometricEnabled: Boolean,
@@ -175,6 +185,8 @@ fun SettingsScreen(
     onThemeStyleChange: (AppThemeStyle) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onBiometricChange: (Boolean) -> Unit,
+    onSmartReminderEnabledChange: (Boolean) -> Unit = {},
+    onSmartReminderTimeChange: (Int, Int) -> Unit = { _, _ -> },
     onAutoBackupChange: (Boolean) -> Unit,
     onRunBackupNow: () -> Unit,
     onRestoreLocalBackup: suspend () -> Result<Pair<Int, Int>>,
@@ -212,6 +224,9 @@ fun SettingsScreen(
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var pendingEnableSmartReminder by remember { mutableStateOf(false) }
+    var showNotifPermissionHint by remember { mutableStateOf(false) }
+    var showSmartTimePicker by remember { mutableStateOf(false) }
 
     var pinEnabled by remember { mutableStateOf(preferences.pinEnabled && preferences.hasPin()) }
     var showSetPinDialog by remember { mutableStateOf(false) }
@@ -257,6 +272,9 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotifPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                if (hasNotifPermission) {
+                    showNotifPermissionHint = false
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -268,9 +286,18 @@ fun SettingsScreen(
     ) { granted ->
         hasNotifPermission = granted
         if (granted) {
-            showFeedback("Notification permission granted!")
+            showNotifPermissionHint = false
+            if (pendingEnableSmartReminder) {
+                pendingEnableSmartReminder = false
+                onSmartReminderEnabledChange(true)
+                showFeedback("Smart reminder enabled for ${formatTime(smartReminderHour, smartReminderMinute)}!")
+            } else {
+                showFeedback("Notification permission granted!")
+            }
         } else {
-            showFeedback("Notification permission denied", isError = true)
+            pendingEnableSmartReminder = false
+            showNotifPermissionHint = true
+            showFeedback("Notification permission is required for daily reminders.", isError = true)
         }
     }
 
@@ -560,7 +587,7 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Multiple Daily Reminders
+        // 3. Smart Daily Reminder (WorkManager) + Extra Custom Reminders
         GlassCard(shape = RoundedCornerShape(26.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
@@ -569,9 +596,160 @@ fun SettingsScreen(
                     }
                     Column {
                         Text("Daily Reminders", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                        Text("${reminders.count { it.isEnabled }} active · ${reminders.size} total", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                        Text(
+                            text = if (smartReminderEnabled) "Smart check-in at ${formatTime(smartReminderHour, smartReminderMinute)}" else "Gentle nudges if you haven't logged",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
+            }
+
+            // Primary: Smart Daily Reminder (WorkManager — skips silently if logged today)
+            Surface(
+                color = if (smartReminderEnabled) accent.copy(alpha = if (palette.isDark) 0.12f else 0.08f) else palette.glassChipFill,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (smartReminderEnabled) accent.copy(alpha = 0.45f) else palette.borderSubtle
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Smart Daily Reminder",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    color = accent.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "SMART",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = accent,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Skips silently if today's entry is already logged · WorkManager",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                        Switch(
+                            checked = smartReminderEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && !hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    pendingEnableSmartReminder = true
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onSmartReminderEnabledChange(enabled)
+                                    showFeedback(
+                                        if (enabled) "Smart reminder set for ${formatTime(smartReminderHour, smartReminderMinute)}"
+                                        else "Smart daily reminder paused"
+                                    )
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = palette.onAccent,
+                                checkedTrackColor = accent,
+                                uncheckedThumbColor = palette.textSecondary,
+                                uncheckedTrackColor = palette.surfaceElevated
+                            )
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        GlassPillSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            accentTint = accent,
+                            onClick = { showSmartTimePicker = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = "Change reminder time",
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = formatTime(smartReminderHour, smartReminderMinute),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "· Change",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent
+                                )
+                            }
+                        }
+                    }
+
+                    if (showNotifPermissionHint && !hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Notifications blocked in system settings.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Mood.AWFUL.readableColor(palette.isDark),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            TextButton(
+                                onClick = {
+                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    }
+                                    runCatching { context.startActivity(intent) }
+                                }
+                            ) {
+                                Text("Open Settings", color = accent, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = palette.borderSubtle, thickness = 0.75.dp)
+
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    text = "ADDITIONAL REMINDERS (${reminders.count { it.isEnabled }} active)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textMuted
+                )
                 GlassPillSurface(
                     accentTint = accent,
                     onClick = {
@@ -590,7 +768,7 @@ fun SettingsScreen(
             }
 
             if (reminders.isEmpty()) {
-                Text("No reminders scheduled yet. Add morning, afternoon, or bedtime nudges!", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
+                Text("No extra reminders scheduled. Add morning or afternoon nudges if you like!", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     reminders.forEach { reminder ->
@@ -1134,6 +1312,22 @@ fun SettingsScreen(
         )
     }
 
+    if (showSmartTimePicker) {
+        SmartReminderTimePickerDialog(
+            initialHour = smartReminderHour,
+            initialMinute = smartReminderMinute,
+            onDismiss = { showSmartTimePicker = false },
+            onConfirm = { h, m ->
+                onSmartReminderTimeChange(h, m)
+                showSmartTimePicker = false
+                showFeedback(
+                    if (smartReminderEnabled) "Smart reminder rescheduled for ${formatTime(h, m)}"
+                    else "Reminder time saved for ${formatTime(h, m)}"
+                )
+            }
+        )
+    }
+
     if (showAddReminderDialog) {
         ReminderEditorDialog(
             existing = null,
@@ -1509,6 +1703,79 @@ private fun friendlyError(prefix: String, error: Throwable): String {
         else -> error.localizedMessage ?: "Unexpected error."
     }
     return "$prefix: $detail"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SmartReminderTimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (hour: Int, minute: Int) -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val palette = LocalDiaryPalette.current
+    val timePickerState = rememberTimePickerState(
+        initialHour = initialHour.coerceIn(0, 23),
+        initialMinute = initialMinute.coerceIn(0, 59),
+        is24Hour = false
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        title = { Text("Smart Reminder Time", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Only notifies you if today's entry hasn't been logged yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center
+                )
+                TimePicker(
+                    state = timePickerState,
+                    colors = TimePickerDefaults.colors(
+                        clockDialColor = palette.surfaceElevated,
+                        clockDialSelectedContentColor = palette.onAccent,
+                        clockDialUnselectedContentColor = palette.textPrimary,
+                        selectorColor = accent,
+                        containerColor = palette.surface,
+                        periodSelectorBorderColor = palette.borderSubtle,
+                        periodSelectorSelectedContainerColor = accent.copy(alpha = 0.22f),
+                        periodSelectorUnselectedContainerColor = palette.surfaceElevated,
+                        periodSelectorSelectedContentColor = accent,
+                        periodSelectorUnselectedContentColor = palette.textSecondary,
+                        timeSelectorSelectedContainerColor = accent.copy(alpha = 0.22f),
+                        timeSelectorUnselectedContainerColor = palette.surfaceElevated,
+                        timeSelectorSelectedContentColor = accent,
+                        timeSelectorUnselectedContentColor = palette.textPrimary
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = palette.onAccent
+                )
+            ) {
+                Text("Save Time", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = palette.textSecondary)
+            }
+        }
+    )
 }
 
 private fun formatTime(hour24: Int, minute: Int): String {

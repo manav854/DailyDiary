@@ -21,3 +21,6 @@
 
 # Keep org.json classes used by BackupManager
 -keep class org.json.** { *; }
+
+# Keep WorkManager worker instantiated via reflection
+-keep class com.cosmic.dailydiary.notifications.SmartReminderWorker { *; }

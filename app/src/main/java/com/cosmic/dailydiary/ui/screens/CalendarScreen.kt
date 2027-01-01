@@ -77,6 +77,7 @@ fun CalendarScreen(
     entries: List<DiaryEntry>,
     activities: List<ActivityEntity>,
     moods: List<MoodEntity> = emptyList(),
+    availableTags: List<Pair<String, Int>> = emptyList(),
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDate: (LocalDate?) -> Unit,
@@ -93,12 +94,22 @@ fun CalendarScreen(
     var showFilters by remember { mutableStateOf(false) }
     var moodFilterLevel by remember { mutableStateOf<Int?>(null) }
     var activityFilterKey by remember { mutableStateOf<String?>(null) }
+    var tagFilter by remember { mutableStateOf<String?>(null) }
 
     val activityMap = remember(activities) { activities.associateBy { it.key } }
     val moodMap = remember(moods) { moods.associateBy { it.key } }
     val entriesByDate = remember(entries) { entries.groupBy { it.date } }
 
-    val filteredEntries = remember(entries, searchQuery, moodFilterLevel, activityFilterKey, selectedDate, activityMap, moodMap) {
+    val filteredEntries = remember(
+        entries,
+        searchQuery,
+        moodFilterLevel,
+        activityFilterKey,
+        tagFilter,
+        selectedDate,
+        activityMap,
+        moodMap
+    ) {
         DiaryViewModel.filterEntries(
             entries = entries,
             query = searchQuery,
@@ -106,11 +117,15 @@ fun CalendarScreen(
             activityFilterKey = activityFilterKey,
             selectedDate = selectedDate,
             activityMap = activityMap,
-            moodMap = moodMap
+            moodMap = moodMap,
+            tagFilter = tagFilter
         )
     }
 
-    val hasAnyFilter = searchQuery.isNotBlank() || moodFilterLevel != null || activityFilterKey != null || selectedDate != null
+    val activeFilterCount = (if (moodFilterLevel != null) 1 else 0) +
+        (if (activityFilterKey != null) 1 else 0) +
+        (if (tagFilter != null) 1 else 0)
+    val hasAnyFilter = searchQuery.isNotBlank() || activeFilterCount > 0 || selectedDate != null
     val filterActivities = remember(activities) { activities.filter { !it.isArchived } }
     val selectedDateFormatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy") }
     val monthLabel = remember(displayedMonth) {
@@ -144,7 +159,7 @@ fun CalendarScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                "Search notes, prompts, activities…",
+                                "Search notes, #tags, prompts…",
                                 color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -175,17 +190,48 @@ fun CalendarScreen(
                     )
                     GlassPillSurface(
                         shape = RoundedCornerShape(14.dp),
-                        accentTint = if (showFilters || moodFilterLevel != null || activityFilterKey != null) accent else null,
+                        accentTint = if (showFilters || activeFilterCount > 0) accent else null,
                         onClick = { showFilters = !showFilters }
                     ) {
                         Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.FilterList,
                                 contentDescription = "Filter entries",
-                                tint = if (showFilters || moodFilterLevel != null || activityFilterKey != null) accent else palette.textSecondary,
+                                tint = if (showFilters || activeFilterCount > 0) accent else palette.textSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
+                            if (activeFilterCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                            }
                         }
+                    }
+                }
+
+                if (!showFilters && tagFilter != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { tagFilter = null },
+                            label = { Text("#$tagFilter", maxLines = 1) },
+                            trailingIcon = {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear tag filter", modifier = Modifier.size(14.dp))
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent,
+                                selectedLabelColor = palette.onAccent,
+                                selectedTrailingIconColor = palette.onAccent
+                            )
+                        )
                     }
                 }
 
@@ -217,6 +263,37 @@ fun CalendarScreen(
                                         selectedBorderColor = mood.color
                                     )
                                 )
+                            }
+                        }
+
+                        if (availableTags.isNotEmpty()) {
+                            Text("FILTER BY #TAG", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                availableTags.forEach { (tag, count) ->
+                                    val selected = tagFilter == tag
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { tagFilter = if (selected) null else tag },
+                                        label = { Text("#$tag · $count", maxLines = 1) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = palette.glassChipFill,
+                                            labelColor = palette.textPrimary,
+                                            selectedContainerColor = accent,
+                                            selectedLabelColor = palette.onAccent
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = palette.borderSubtle,
+                                            selectedBorderColor = accent
+                                        )
+                                    )
+                                }
                             }
                         }
 
@@ -425,6 +502,7 @@ fun CalendarScreen(
                             searchQuery = ""
                             moodFilterLevel = null
                             activityFilterKey = null
+                            tagFilter = null
                             onSelectDate(null)
                         }
                     ) {
@@ -465,7 +543,10 @@ fun CalendarScreen(
                     moodMap = moodMap,
                     onEdit = onEditEntry,
                     onDelete = onDeleteEntry,
-                    showDate = true
+                    showDate = true,
+                    onTagClick = { clicked ->
+                        tagFilter = if (tagFilter == clicked) null else clicked
+                    }
                 )
             }
         }

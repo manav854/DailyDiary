@@ -24,7 +24,7 @@ data class BackupPayload(
 )
 
 object BackupManager {
-    private const val BACKUP_VERSION = 3
+    private const val BACKUP_VERSION = 4
     private const val AUTO_BACKUP_DIR = "backups"
     private const val SHARED_BACKUP_DIR = "shared_backups"
     private const val AUTO_BACKUP_FILENAME = "dailydiary_auto_backup.json"
@@ -206,6 +206,7 @@ object BackupManager {
             obj.put("photoPathsCsv", entry.photoPathsCsv)
             obj.put("customMoodKey", entry.customMoodKey)
             obj.put("templateId", entry.templateId)
+            obj.put("tagsCsv", entry.tagsCsv)
             entriesArray.put(obj)
         }
         root.put("entries", entriesArray)
@@ -343,6 +344,9 @@ object BackupManager {
                 val parsedDate = parseLenientDate(rawDate, fallbackEpochMs = if (obj.has("date")) 0L else createdAt)
                     ?: continue
                 val normalizedCsv = obj.optStringListCsv("activitiesCsv", "activities")
+                val normalizedTags = TagUtils.formatTagsCsv(
+                    TagUtils.parseTagsCsv(obj.optStringListCsv("tagsCsv", "tags"))
+                )
                 val normalizedPhotos = obj.optStringListCsv("photoPathsCsv", "photoPaths")
                     .split(",")
                     .map { it.trim() }
@@ -367,7 +371,8 @@ object BackupManager {
                         createdAt = createdAt,
                         photoPathsCsv = normalizedPhotos,
                         customMoodKey = obj.optSafeString("customMoodKey", "").trim(),
-                        templateId = obj.optSafeString("templateId", "").trim()
+                        templateId = obj.optSafeString("templateId", "").trim(),
+                        tagsCsv = normalizedTags
                     )
                 )
             }

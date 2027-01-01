@@ -29,7 +29,7 @@ object ExportManager {
         val moodMap = moods.associateBy { it.key }
         val sb = StringBuilder()
         sb.append('\uFEFF') // UTF-8 BOM
-        sb.append("id,date,time,mood_label,mood_level,activities,template,prompt,note,photo_count\r\n")
+        sb.append("id,date,time,mood_label,mood_level,activities,template,prompt,note,photo_count,tags\r\n")
 
         entries.forEach { entry ->
             val time = formatTime(entry.createdAt)
@@ -38,6 +38,7 @@ object ExportManager {
             val activityLabels = entry.activityKeys.joinToString("; ") { key ->
                 activityMap[key]?.label ?: key
             }
+            val tagsText = entry.effectiveTags.joinToString(" ") { "#$it" }
             val row = listOf(
                 entry.id.toString(),
                 entry.date,
@@ -48,7 +49,8 @@ object ExportManager {
                 entry.templateId,
                 entry.prompt,
                 entry.note,
-                entry.photoPaths.size.toString()
+                entry.photoPaths.size.toString(),
+                tagsText
             ).joinToString(",") { escapeCsvField(it) }
             sb.append(row).append("\r\n")
         }

@@ -89,6 +89,18 @@ class PreferencesManager(context: Context) {
         get() = prefs.getInt(KEY_REMINDER_MINUTE, 0).coerceIn(0, 59)
         set(value) = prefs.edit().putInt(KEY_REMINDER_MINUTE, value.coerceIn(0, 59)).apply()
 
+    var smartReminderEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMART_REMINDER_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_SMART_REMINDER_ENABLED, value).apply()
+
+    var smartReminderHour: Int
+        get() = prefs.getInt(KEY_SMART_REMINDER_HOUR, 21).coerceIn(0, 23)
+        set(value) = prefs.edit().putInt(KEY_SMART_REMINDER_HOUR, value.coerceIn(0, 23)).apply()
+
+    var smartReminderMinute: Int
+        get() = prefs.getInt(KEY_SMART_REMINDER_MINUTE, 0).coerceIn(0, 59)
+        set(value) = prefs.edit().putInt(KEY_SMART_REMINDER_MINUTE, value.coerceIn(0, 59)).apply()
+
     var pinEnabled: Boolean
         get() = prefs.getBoolean(KEY_PIN_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_PIN_ENABLED, value).apply()
@@ -180,6 +192,9 @@ class PreferencesManager(context: Context) {
         private const val KEY_REMINDER_ENABLED = "reminder_enabled"
         private const val KEY_REMINDER_HOUR = "reminder_hour"
         private const val KEY_REMINDER_MINUTE = "reminder_minute"
+        private const val KEY_SMART_REMINDER_ENABLED = "smart_reminder_enabled"
+        private const val KEY_SMART_REMINDER_HOUR = "smart_reminder_hour"
+        private const val KEY_SMART_REMINDER_MINUTE = "smart_reminder_minute"
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN_HASH = "pin_hash"
         private const val PIN_HASH_V2_PREFIX = "v2:"

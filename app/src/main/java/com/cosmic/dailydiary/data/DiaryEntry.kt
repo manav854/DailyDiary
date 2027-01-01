@@ -23,7 +23,9 @@ data class DiaryEntry(
     /** Optional MoodEntity.key for custom moods; empty falls back to Mood.fromLevel(moodLevel) */
     val customMoodKey: String = "",
     /** Optional WritingTemplate.name used when composing */
-    val templateId: String = ""
+    val templateId: String = "",
+    /** Comma-separated normalized tag names (without leading '#') */
+    val tagsCsv: String = ""
 ) {
     val mood: Mood
         get() = Mood.fromLevel(moodLevel)
@@ -47,4 +49,11 @@ data class DiaryEntry(
                 .filter { it.isNotEmpty() }
                 .distinct()
         }
+
+    val tags: List<String>
+        get() = TagUtils.parseTagsCsv(tagsCsv)
+
+    /** Stored tags merged with any `#hashtags` found inline in [note] (covers restored legacy entries). */
+    val effectiveTags: List<String>
+        get() = TagUtils.mergeTags(tags, note)
 }

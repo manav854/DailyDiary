@@ -52,7 +52,7 @@ class BackupManagerTest {
         val json = BackupManager.exportToJson(entries, activities, exportedAt)
         val root = JSONObject(json)
         assertEquals("DailyDiary", root.getString("app"))
-        assertEquals(3, root.getInt("version"))
+        assertEquals(4, root.getInt("version"))
         assertEquals(exportedAt, root.getLong("exportedAt"))
 
         val imported = BackupManager.importFromJson(json)
@@ -397,5 +397,38 @@ class BackupManagerTest {
         assertEquals(2, entry.moodLevel)
         assertEquals("Using text alias", entry.note)
         assertEquals("p1.jpg", entry.photoPathsCsv)
+        assertEquals("", entry.tagsCsv)
+    }
+
+    @Test
+    fun exportAndImportV4_roundTripsTagsAndDefaultsMissingTagsSafely() {
+        val entries = listOf(
+            DiaryEntry(
+                id = 5L,
+                date = "2027-01-01",
+                moodLevel = 5,
+                activitiesCsv = "EXERCISE",
+                prompt = "New year?",
+                note = "Fresh start #goals",
+                createdAt = 10_000L,
+                tagsCsv = "goals,gratitude"
+            )
+        )
+        val json = BackupManager.exportToJson(entries, emptyList(), exportedAt = 11_000L)
+        val imported = BackupManager.importFromJson(json)
+        assertEquals("goals,gratitude", imported.entries.single().tagsCsv)
+
+        val v3AndAliasJson = """
+            {
+              "version": 3,
+              "entries": [
+                { "date": "2026-12-20", "moodLevel": 4, "note": "Older v1.2 backup without tags" },
+                { "date": "2026-12-21", "moodLevel": 5, "note": "Array alias", "tags": ["#Travel", "Family", "travel"] }
+              ]
+            }
+        """.trimIndent()
+        val legacyPayload = BackupManager.importFromJson(v3AndAliasJson)
+        assertEquals("", legacyPayload.entries[0].tagsCsv)
+        assertEquals("travel,family", legacyPayload.entries[1].tagsCsv)
     }
 }

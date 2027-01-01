@@ -206,11 +206,13 @@ fun EntryCard(
     onDelete: (DiaryEntry) -> Unit,
     moodMap: Map<String, MoodEntity> = emptyMap(),
     showDate: Boolean = true,
+    onTagClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val mood = entry.mood
     val customMood = moodMap[entry.customMoodKey]
     val palette = LocalDiaryPalette.current
+    val accent = LocalAccentColor.current
     var confirmDelete by remember { mutableStateOf(false) }
     var viewingPhoto by remember { mutableStateOf<String?>(null) }
 
@@ -397,6 +399,35 @@ fun EntryCard(
                 style = MaterialTheme.typography.bodyLarge,
                 color = palette.textPrimary
             )
+        }
+
+        val entryTags = remember(entry.tagsCsv, entry.note) { entry.effectiveTags }
+        if (entryTags.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                entryTags.forEach { tag ->
+                    Surface(
+                        color = accent.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.42f)),
+                        modifier = if (onTagClick != null) {
+                            Modifier.clip(RoundedCornerShape(50)).clickable { onTagClick(tag) }
+                        } else Modifier
+                    ) {
+                        Text(
+                            text = "#$tag",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -810,4 +841,203 @@ fun MoodEditorDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EntryDetailDialog(
+    entry: DiaryEntry,
+    activityMap: Map<String, ActivityEntity>,
+    moodMap: Map<String, MoodEntity> = emptyMap(),
+    periodBadge: String? = null,
+    onEdit: (DiaryEntry) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalDiaryPalette.current
+    val accent = LocalAccentColor.current
+    var viewingPhoto by remember { mutableStateOf<String?>(null) }
+
+    val mood = entry.mood
+    val customMood = moodMap[entry.customMoodKey]
+    val displayMoodLabel = customMood?.label ?: mood.label
+    val displayMoodTag = customMood?.cosmicTag?.takeIf { it.isNotBlank() } ?: mood.cosmicTag
+    val displayMoodIcon = customMood?.let { MoodIconCatalog.iconForKey(it.iconKey) } ?: mood.icon
+    val baseMoodColor = customMood?.let { Color(it.colorHex) } ?: mood.color
+    val moodColor = if (customMood != null) baseMoodColor else mood.readableColor(palette.isDark)
+
+    val displayDate = remember(entry.date) {
+        runCatching {
+            LocalDate.parse(entry.date).format(DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy"))
+        }.getOrDefault(entry.date)
+    }
+    val displayTime = remember(entry.createdAt) { DiaryViewModel.formatTimestamp(entry.createdAt) }
+    val entryTags = remember(entry.tagsCsv, entry.note) { entry.effectiveTags }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                periodBadge?.let { badge ->
+                    GlassPillSurface(accentTint = baseMoodColor) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = moodColor,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(baseMoodColor.copy(alpha = if (palette.isDark) 0.22f else 0.16f))
+                            .border(1.5.dp, baseMoodColor, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = displayMoodIcon,
+                            contentDescription = displayMoodLabel,
+                            tint = if (palette.isDark) baseMoodColor else moodColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = if (displayMoodTag.isNotBlank()) "$displayMoodLabel • $displayMoodTag" else displayMoodLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = moodColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "$displayDate · $displayTime",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textSecondary
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (entry.prompt.isNotBlank()) {
+                    Text(
+                        text = entry.prompt,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textMuted
+                    )
+                }
+                if (entry.note.isNotBlank()) {
+                    Text(
+                        text = entry.note,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.textPrimary
+                    )
+                } else {
+                    Text(
+                        text = "No written reflection for this moment.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textMuted
+                    )
+                }
+                if (entry.activityKeys.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        entry.activityKeys.forEach { key ->
+                            val act = activityMap[key]
+                            val emoji = act?.emoji ?: "⭐"
+                            val label = act?.label ?: key.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+                            Surface(
+                                color = palette.glassChipFill,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(0.5.dp, palette.borderSubtle)
+                            ) {
+                                Text(
+                                    text = "$emoji $label",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (entryTags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        entryTags.forEach { tag ->
+                            Surface(
+                                color = accent.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(0.75.dp, accent.copy(alpha = 0.42f))
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (entry.photoPaths.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        entry.photoPaths.forEach { fileName ->
+                            LocalPhotoThumbnail(
+                                fileName = fileName,
+                                size = 76.dp,
+                                onClick = { viewingPhoto = fileName }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onEdit(entry)
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = palette.onAccent
+                )
+            ) {
+                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text(" Edit Entry")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = palette.textSecondary)
+            }
+        }
+    )
+
+    viewingPhoto?.let { file ->
+        PhotoViewerDialog(fileName = file, onDismiss = { viewingPhoto = null })
+    }
 }

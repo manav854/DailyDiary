@@ -347,4 +347,71 @@ class DiaryViewModelTest {
         assertTrue(reminders.single().isEnabled)
         assertTrue(prefs.legacyReminderMigrated)
     }
+
+    @Test
+    fun tagsInComposer_mergesInlineHashtagsOnSaveAndRestoresOnEdit() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context)
+        vm.selectMood(Mood.RAD)
+        vm.addTag("#Gratitude")
+        vm.toggleTag("wins")
+        vm.toggleTag("wins") // off
+        vm.toggleTag("focus") // on
+        vm.updateNote("Great morning walk #health and #gratitude!")
+        vm.saveEntry()
+
+        val saved = dao.getAllEntriesOnce().single()
+        assertEquals("gratitude,focus,health", saved.tagsCsv)
+        assertTrue(vm.composer.value.selectedTags.isEmpty())
+
+        vm.startEditing(saved)
+        assertEquals(setOf("gratitude", "focus", "health"), vm.composer.value.selectedTags)
+        vm.removeTag("focus")
+        vm.saveEntry()
+        assertEquals("gratitude,health", dao.getEntryById(saved.id)!!.tagsCsv)
+    }
+
+    @Test
+    fun filterEntries_supportsTagFilterHashQueryAndLegacyInlineHashtags() {
+        val e1 = DiaryEntry(
+            id = 1,
+            date = "2027-01-01",
+            moodLevel = 5,
+            activitiesCsv = "",
+            prompt = "Prompt A",
+            note = "Evening walk",
+            tagsCsv = "gratitude,walk"
+        )
+        val e2 = DiaryEntry(
+            id = 2,
+            date = "2026-12-30",
+            moodLevel = 3,
+            activitiesCsv = "",
+            prompt = "Prompt B",
+            note = "Legacy note with #travel and #coffee",
+            tagsCsv = ""
+        )
+
+        assertEquals(listOf(e1), DiaryViewModel.filterEntries(listOf(e1, e2), "", null, null, null, emptyMap(), emptyMap(), tagFilter = "gratitude"))
+        assertEquals(listOf(e2), DiaryViewModel.filterEntries(listOf(e1, e2), "", null, null, null, emptyMap(), emptyMap(), tagFilter = "#TRAVEL"))
+        assertEquals(listOf(e2), DiaryViewModel.filterEntries(listOf(e1, e2), "#coffee", null, null, null, emptyMap(), emptyMap()))
+        assertEquals(listOf(e1), DiaryViewModel.filterEntries(listOf(e1, e2), "walk", 5, null, null, emptyMap(), emptyMap(), tagFilter = "gratitude"))
+        assertTrue(DiaryViewModel.filterEntries(listOf(e1, e2), "", 2, null, null, emptyMap(), emptyMap(), tagFilter = "gratitude").isEmpty())
+    }
+
+    @Test
+    fun smartReminderSettings_persistSeparatelyFromLegacyReminderPrefs() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context)
+        assertFalse(vm.smartReminderEnabled.value)
+        assertEquals(21, vm.smartReminderHour.value)
+        assertEquals(0, vm.smartReminderMinute.value)
+
+        vm.setSmartReminderTime(20, 15)
+        vm.setSmartReminderEnabled(true)
+
+        assertTrue(vm.smartReminderEnabled.value)
+        assertTrue(prefs.smartReminderEnabled)
+        assertEquals(20, prefs.smartReminderHour)
+        assertEquals(15, prefs.smartReminderMinute)
+        assertFalse(prefs.reminderEnabled)
+    }
 }

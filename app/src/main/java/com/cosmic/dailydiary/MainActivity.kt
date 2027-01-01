@@ -185,6 +185,11 @@ private fun CosmicDiaryRoot(
     val activities by viewModel.activities.collectAsState()
     val goalProgressList by viewModel.goalProgressList.collectAsState()
     val reminders by viewModel.reminders.collectAsState()
+    val onThisDayMemories by viewModel.onThisDayMemories.collectAsState()
+    val availableTags by viewModel.availableTags.collectAsState()
+    val smartReminderEnabled by viewModel.smartReminderEnabled.collectAsState()
+    val smartReminderHour by viewModel.smartReminderHour.collectAsState()
+    val smartReminderMinute by viewModel.smartReminderMinute.collectAsState()
     val displayedMonth by viewModel.displayedMonth.collectAsState()
     val selectedDate by viewModel.selectedCalendarDate.collectAsState()
     val stats by viewModel.stats.collectAsState()
@@ -235,6 +240,8 @@ private fun CosmicDiaryRoot(
                         moods = moods,
                         activities = activities,
                         todayEntries = todayEntries,
+                        onThisDayMemories = onThisDayMemories,
+                        availableTags = availableTags,
                         currentStreak = stats.currentStreak,
                         themeStyle = themeStyle,
                         backupStatus = backupStatus,
@@ -244,6 +251,9 @@ private fun CosmicDiaryRoot(
                         onSelectMoodEntity = viewModel::selectMoodEntity,
                         onToggleActivity = viewModel::toggleActivity,
                         onAddActivity = viewModel::addCustomActivity,
+                        onAddTag = viewModel::addTag,
+                        onRemoveTag = viewModel::removeTag,
+                        onToggleTag = viewModel::toggleTag,
                         onApplyTemplate = viewModel::applyTemplate,
                         onNoteChange = viewModel::updateNote,
                         onAddPhoto = viewModel::addPhoto,
@@ -263,6 +273,7 @@ private fun CosmicDiaryRoot(
                         entries = entries,
                         activities = activities,
                         moods = moods,
+                        availableTags = availableTags,
                         onPreviousMonth = viewModel::previousMonth,
                         onNextMonth = viewModel::nextMonth,
                         onSelectDate = viewModel::selectCalendarDate,
@@ -295,6 +306,9 @@ private fun CosmicDiaryRoot(
                         moods = moods,
                         activities = activities,
                         reminders = reminders,
+                        smartReminderEnabled = smartReminderEnabled,
+                        smartReminderHour = smartReminderHour,
+                        smartReminderMinute = smartReminderMinute,
                         themeStyle = themeStyle,
                         themeMode = themeMode,
                         biometricEnabled = biometricEnabled,
@@ -302,6 +316,8 @@ private fun CosmicDiaryRoot(
                         onThemeStyleChange = viewModel::setThemeStyle,
                         onThemeModeChange = viewModel::setThemeMode,
                         onBiometricChange = viewModel::setBiometricEnabled,
+                        onSmartReminderEnabledChange = viewModel::setSmartReminderEnabled,
+                        onSmartReminderTimeChange = viewModel::setSmartReminderTime,
                         onAutoBackupChange = viewModel::setAutoBackupEnabled,
                         onRunBackupNow = viewModel::runManualAutoBackup,
                         onRestoreLocalBackup = { viewModel.restoreFromLocalAutoBackup() },

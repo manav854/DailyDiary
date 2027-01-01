@@ -41,23 +41,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -68,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -95,7 +104,9 @@ import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
+import com.cosmic.dailydiary.data.OnThisDayMemory
 import com.cosmic.dailydiary.data.PhotoStorageManager
+import com.cosmic.dailydiary.data.TagUtils
 import com.cosmic.dailydiary.data.WritingTemplate
 import com.cosmic.dailydiary.ui.BackupStatus
 import com.cosmic.dailydiary.ui.ComposerState
@@ -103,6 +114,7 @@ import com.cosmic.dailydiary.ui.DiaryViewModel
 import com.cosmic.dailydiary.ui.components.AddActivityDialog
 import com.cosmic.dailydiary.ui.components.AutoBackupStatusPill
 import com.cosmic.dailydiary.ui.components.EntryCard
+import com.cosmic.dailydiary.ui.components.EntryDetailDialog
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.LocalPhotoThumbnail
@@ -117,6 +129,7 @@ import com.cosmic.dailydiary.ui.theme.MoodOnColor
 import com.cosmic.dailydiary.ui.theme.readableColor
 import com.cosmic.dailydiary.ui.theme.readableOnTheme
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -126,6 +139,8 @@ fun TodayScreen(
     moods: List<MoodEntity>,
     activities: List<ActivityEntity>,
     todayEntries: List<DiaryEntry>,
+    onThisDayMemories: List<OnThisDayMemory> = emptyList(),
+    availableTags: List<Pair<String, Int>> = emptyList(),
     currentStreak: Int,
     themeStyle: AppThemeStyle,
     backupStatus: BackupStatus,
@@ -135,6 +150,9 @@ fun TodayScreen(
     onSelectMoodEntity: (MoodEntity) -> Unit,
     onToggleActivity: (String) -> Unit,
     onAddActivity: (String, String, ActivityCategory) -> Unit,
+    onAddTag: (String) -> Unit = {},
+    onRemoveTag: (String) -> Unit = {},
+    onToggleTag: (String) -> Unit = {},
     onApplyTemplate: (WritingTemplate, Boolean) -> Unit,
     onNoteChange: (String) -> Unit,
     onAddPhoto: (String) -> Unit,
@@ -154,12 +172,17 @@ fun TodayScreen(
     val palette = LocalDiaryPalette.current
     val scrollState = rememberScrollState()
     val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE · MMM d") }
+    val memoryDateFormatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy") }
     val today = rememberCurrentDate()
     val currentHour = rememberCurrentHour()
 
     var showAddActivityDialog by remember { mutableStateOf(false) }
     var pendingTemplate by remember { mutableStateOf<WritingTemplate?>(null) }
     var viewingPhoto by remember { mutableStateOf<String?>(null) }
+    var viewingMemory by remember { mutableStateOf<OnThisDayMemory?>(null) }
+    var memoryIndex by remember { mutableIntStateOf(0) }
+    var showTagInput by remember { mutableStateOf(false) }
+    var tagInputText by remember { mutableStateOf("") }
     var photoError by remember { mutableStateOf<String?>(null) }
     var collapsedCategories by remember { mutableStateOf<Set<ActivityCategory>>(emptySet()) }
     var shuffleRotationTarget by remember { mutableFloatStateOf(0f) }
@@ -580,7 +603,187 @@ fun TodayScreen(
             }
         }
 
-        // Reflection Input + Writing Templates + Photo Attachments Card
+        // "On This Day" Bento Card (1 year ago / 1 month ago memories)
+        if (onThisDayMemories.isNotEmpty()) {
+            val safeIndex = memoryIndex.coerceIn(0, onThisDayMemories.lastIndex)
+            val activeMemory = onThisDayMemories[safeIndex]
+            val memoryEntry = activeMemory.entry
+            val memoryCustomMood = moodMap[memoryEntry.customMoodKey]
+            val memoryBaseColor = memoryCustomMood?.let { Color(it.colorHex) } ?: memoryEntry.mood.color
+            val memoryMoodColor = if (memoryCustomMood != null) {
+                memoryBaseColor.readableOnTheme(palette.isDark)
+            } else {
+                memoryEntry.mood.readableColor(palette.isDark)
+            }
+            val memoryMoodIcon = memoryCustomMood?.let { MoodIconCatalog.iconForKey(it.iconKey) } ?: memoryEntry.mood.icon
+            val memoryDateLabel = remember(memoryEntry.date) {
+                runCatching {
+                    LocalDate.parse(memoryEntry.date).format(memoryDateFormatter)
+                }.getOrDefault(memoryEntry.date)
+            }
+            val memoryTags = remember(memoryEntry.tagsCsv, memoryEntry.note) { memoryEntry.effectiveTags }
+
+            GlassCard(
+                modifier = Modifier.clickable { viewingMemory = activeMemory },
+                shape = RoundedCornerShape(26.dp),
+                accentTint = memoryBaseColor,
+                contentPadding = 16.dp
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(memoryBaseColor.copy(alpha = if (palette.isDark) 0.22f else 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = memoryMoodColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "ON THIS DAY",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = memoryMoodColor,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${activeMemory.period.label} · $memoryDateLabel",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        GlassPillSurface(accentTint = memoryBaseColor) {
+                            Text(
+                                text = activeMemory.period.badge,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = memoryMoodColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (onThisDayMemories.size > 1) {
+                            IconButton(
+                                onClick = {
+                                    memoryIndex = if (safeIndex == 0) onThisDayMemories.lastIndex else safeIndex - 1
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ChevronLeft,
+                                    contentDescription = "Previous memory",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "${safeIndex + 1}/${onThisDayMemories.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textMuted
+                            )
+                            IconButton(
+                                onClick = {
+                                    memoryIndex = (safeIndex + 1) % onThisDayMemories.size
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = "Next memory",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(memoryBaseColor.copy(alpha = if (palette.isDark) 0.18f else 0.14f))
+                            .border(1.dp, memoryBaseColor.copy(alpha = 0.7f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = memoryMoodIcon,
+                            contentDescription = memoryCustomMood?.label ?: memoryEntry.mood.label,
+                            tint = memoryMoodColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = memoryEntry.note.ifBlank { memoryEntry.prompt.ifBlank { "Tap to revisit this memory." } },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.textPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        memoryTags.take(3).forEach { tag ->
+                            Surface(
+                                color = accent.copy(alpha = if (palette.isDark) 0.14f else 0.10f),
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(0.5.dp, accent.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Tap to open ›",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = memoryMoodColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Reflection Input + Writing Templates + #Tags + Photo Attachments Card
         GlassCard(shape = RoundedCornerShape(26.dp), contentPadding = 16.dp) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -676,7 +879,7 @@ fun TodayScreen(
                 onValueChange = onNoteChange,
                 placeholder = {
                     Text(
-                        text = "Capture a thought, gratitude, or tiny cosmic observation...",
+                        text = "Capture a thought, gratitude, or add #tags inline...",
                         color = palette.textMuted
                     )
                 },
@@ -694,6 +897,193 @@ fun TodayScreen(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Quick #Tags selector & auto-parsed hashtag preview
+            val inlineTags = remember(state.note) { TagUtils.extractHashtagsFromText(state.note) }
+            val mergedTagPreview = remember(state.selectedTags, inlineTags) {
+                (state.selectedTags + inlineTags).distinct()
+            }
+            val suggestedTags = remember(availableTags, mergedTagPreview) {
+                (availableTags.map { it.first } + TagUtils.defaultSuggestions)
+                    .distinct()
+                    .take(12)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tag,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (mergedTagPreview.isEmpty()) "TAGS" else "TAGS (${mergedTagPreview.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textMuted
+                        )
+                    }
+                    GlassPillSurface(
+                        accentTint = if (showTagInput) accent else null,
+                        onClick = { showTagInput = !showTagInput }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showTagInput) Icons.Rounded.Close else Icons.Rounded.Add,
+                                contentDescription = if (showTagInput) "Close tag input" else "Add tag",
+                                tint = accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (showTagInput) "Done" else "Tag",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = showTagInput) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = tagInputText,
+                            onValueChange = { if (it.length <= TagUtils.MAX_TAG_LENGTH + 1) tagInputText = it },
+                            placeholder = { Text("Add tag (e.g. gratitude)", color = palette.textMuted) },
+                            prefix = { Text("#", color = accent, fontWeight = FontWeight.Bold) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    onAddTag(tagInputText)
+                                    tagInputText = ""
+                                }
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accent,
+                                unfocusedBorderColor = palette.borderSubtle,
+                                focusedContainerColor = palette.glassChipFill,
+                                unfocusedContainerColor = palette.glassChipFill,
+                                cursorColor = accent,
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                onAddTag(tagInputText)
+                                tagInputText = ""
+                            },
+                            enabled = TagUtils.normalizeTag(tagInputText) != null,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent,
+                                contentColor = palette.onAccent
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text("Add", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (mergedTagPreview.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        mergedTagPreview.forEach { tag ->
+                            val isExplicit = tag in state.selectedTags
+                            Surface(
+                                color = accent.copy(alpha = if (palette.isDark) 0.22f else 0.14f),
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                                modifier = if (isExplicit) {
+                                    Modifier.clip(RoundedCornerShape(50)).clickable { onRemoveTag(tag) }
+                                } else Modifier
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isExplicit) "#$tag" else "#$tag · auto",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    if (isExplicit) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove #$tag",
+                                            tint = accent,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    suggestedTags.forEach { suggestion ->
+                        val selected = suggestion in mergedTagPreview
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onToggleTag(suggestion)
+                            },
+                            label = {
+                                Text(
+                                    text = "#$suggestion",
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = palette.glassChipFill,
+                                labelColor = palette.textSecondary,
+                                selectedContainerColor = accent,
+                                selectedLabelColor = palette.onAccent
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = palette.borderSubtle,
+                                selectedBorderColor = accent
+                            )
+                        )
+                    }
+                }
+            }
 
             photoError?.let { msg ->
                 Text(
@@ -992,6 +1382,17 @@ fun TodayScreen(
                     }
                 }
             }
+        )
+    }
+
+    viewingMemory?.let { memory ->
+        EntryDetailDialog(
+            entry = memory.entry,
+            activityMap = activityMap,
+            moodMap = moodMap,
+            periodBadge = "${memory.period.badge} · ${memory.period.label.uppercase()}",
+            onEdit = onEditEntry,
+            onDismiss = { viewingMemory = null }
         )
     }
 
