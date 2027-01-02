@@ -1,5 +1,8 @@
 package com.cosmic.dailydiary.ui
 
+import androidx.navigation.NavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
+
 /**
  * Top-level destinations displayed in the floating bottom navigation bar.
  */
@@ -21,7 +24,7 @@ sealed class TabNavigationAction {
 }
 
 /**
- * Pure-JVM navigation rules ensuring tapping "Today" from any tab (or parameterized route)
+ * Navigation rules ensuring tapping "Today" from any tab (or parameterized route)
  * always pops directly back to the base Today destination instead of fighting restoreState.
  */
 object DiaryNavLogic {
@@ -56,6 +59,59 @@ object DiaryNavLogic {
             TabNavigationAction.PopToToday
         } else {
             TabNavigationAction.NavigateToTab(targetTab.route)
+        }
+    }
+
+    /**
+     * Executes bottom-bar navigation against the live [navController] destination rather than
+     * any Compose-captured route string (avoiding stale remembered lambda captures).
+     */
+    fun performTabNavigation(navController: NavController, tab: DiaryTab) {
+        val liveRoute = navController.currentDestination?.route
+        when (val action = resolveTabNavigation(liveRoute, tab)) {
+            TabNavigationAction.NoOp -> Unit
+            TabNavigationAction.PopToToday -> {
+                val poppedByRoute = navController.popBackStack(
+                    route = DiaryTab.TODAY.route,
+                    inclusive = false,
+                    saveState = false
+                )
+                val popped = if (poppedByRoute) {
+                    true
+                } else {
+                    val startDestId = runCatching {
+                        navController.graph.findStartDestination().id
+                    }.getOrNull()
+                    if (startDestId != null) {
+                        navController.popBackStack(
+                            destinationId = startDestId,
+                            inclusive = false,
+                            saveState = false
+                        )
+                    } else {
+                        false
+                    }
+                }
+                if (!popped && baseRoute(navController.currentDestination?.route) != DiaryTab.TODAY.route) {
+                    navController.navigate(DiaryTab.TODAY.route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            inclusive = false
+                            saveState = false
+                        }
+                        launchSingleTop = true
+                        restoreState = false
+                    }
+                }
+            }
+            is TabNavigationAction.NavigateToTab -> {
+                navController.navigate(action.route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
         }
     }
 }

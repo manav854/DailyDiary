@@ -50,10 +50,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +71,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -494,77 +499,86 @@ fun GlassFloatingNavBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val currentOnSelect by rememberUpdatedState(onSelect)
             items.forEach { item ->
-                val selected = item.route == selectedRoute
-                val scale by animateFloatAsState(
-                    targetValue = if (selected) 1.06f else 0.94f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    ),
-                    label = "dockScale_${item.route}"
-                )
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) accent.copy(alpha = if (palette.isDark) 0.24f else 0.18f) else Color.Transparent,
-                    animationSpec = tween(250),
-                    label = "dockBg_${item.route}"
-                )
-                val iconTint by animateColorAsState(
-                    targetValue = if (selected) accent else palette.textMuted,
-                    animationSpec = tween(220),
-                    label = "dockTint_${item.route}"
-                )
+                key(item.route) {
+                    val selected = item.route == selectedRoute
+                    val scale by animateFloatAsState(
+                        targetValue = if (selected) 1.06f else 0.94f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "dockScale_${item.route}"
+                    )
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) accent.copy(alpha = if (palette.isDark) 0.24f else 0.18f) else Color.Transparent,
+                        animationSpec = tween(250),
+                        label = "dockBg_${item.route}"
+                    )
+                    val iconTint by animateColorAsState(
+                        targetValue = if (selected) accent else palette.textMuted,
+                        animationSpec = tween(220),
+                        label = "dockTint_${item.route}"
+                    )
 
-                val interactionSource = remember { MutableInteractionSource() }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .scale(scale)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(pillBg)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(pillBg)
+                            .semantics { this.selected = selected }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.Tab
+                            ) {
+                                feedback.play(FeedbackEvent.TAP, view)
+                                currentOnSelect(item.route)
+                            }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            modifier = Modifier.scale(scale),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            feedback.play(FeedbackEvent.TAP, view)
-                            onSelect(item.route)
-                        }
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (selected) {
-                            // Subtle glowing halo behind the active icon
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.radialGradient(
-                                            listOf(
-                                                accent.copy(alpha = if (palette.isDark) 0.55f else 0.30f),
-                                                Color.Transparent
+                            Box(contentAlignment = Alignment.Center) {
+                                if (selected) {
+                                    // Subtle glowing halo behind the active icon
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.radialGradient(
+                                                    listOf(
+                                                        accent.copy(alpha = if (palette.isDark) 0.55f else 0.30f),
+                                                        Color.Transparent
+                                                    )
+                                                )
                                             )
-                                        )
                                     )
+                                }
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Text(
+                                text = item.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) palette.textPrimary else palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.label,
-                            tint = iconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
                     }
-                    Text(
-                        text = item.label,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) palette.textPrimary else palette.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

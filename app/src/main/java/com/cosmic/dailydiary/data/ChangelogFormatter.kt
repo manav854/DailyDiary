@@ -28,16 +28,9 @@ object ChangelogFormatter {
     const val DEFAULT_FALLBACK_NOTES = "Bug fixes and improvements."
 
     const val CURRENT_VERSION_NOTES: String = """
-### New Features
-- **Reset Settings to Default**: Restore theme, reminders, haptics, sound effects, Screen Privacy, and auto-backup preferences with a confirmation dialog while keeping App Lock/PIN, Biometrics, Custom Moods, Trash, and entries untouched.
-- **Custom Moods Reset**: Individually restore any modified built-in mood or tap Reset All Moods to Default without deleting custom moods or affecting existing entries.
-- **Selected-Date Entries View**: Clean month calendar with mood-colored dots defaulting to Today, quick Today jump, and a Write for this day empty state.
-
-### Improvements
-- **Smart Search & Filter**: Automatically switches to multi-date search results only while a query or filter is active, returning to your selected date once cleared.
-
 ### Fixes
-- **Today Tab Navigation**: Tapping Today from Entries, Goals, Stats, Settings, or Trash now always switches back immediately and updates the active pill.
+- **Fixed "Today" Tab Switching**: Tapping **Today** from Entries, Goals, Stats, Settings, or Trash now always reads the live navigation destination instead of a stale remembered route, so it returns immediately every time.
+- **Full-Pill Bottom Bar Taps**: Kept the full pill area of every bottom bar tab clickable without shrinking unselected buttons, and improved tab accessibility semantics.
 """
 
     private val compareLineRegex = Regex(

@@ -3,6 +3,12 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.11.1] - 2027-01-02
+
+### Fixes
+- **Fixed "Today" Tab Not Responding (Root Cause)**: Removed the Compose-captured `currentRoute` closure from `MainActivity.kt`'s `navigateToTab` local function (whose remembered `onSelect` lambda stayed frozen at `"today"` from the initial composition) and moved tab switching into `DiaryNavLogic.performTabNavigation(navController, tab)` reading `navController.currentDestination?.route` live at tap time.
+- **Full-Pill Bottom Bar Hit Target**: Moved the bouncy scale animation inside the clickable `Box` in `GlassFloatingNavBar` so unselected tabs (including **Today**) keep their full clickable area, keyed each tab by route, guarded `onSelect` with `rememberUpdatedState`, and added `Role.Tab` accessibility semantics.
+
 ## [v1.11.0] - 2027-01-02
 
 ### New Features

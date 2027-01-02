@@ -43,7 +43,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -58,7 +57,6 @@ import com.cosmic.dailydiary.security.BiometricHelper
 import com.cosmic.dailydiary.ui.DiaryNavLogic
 import com.cosmic.dailydiary.ui.DiaryTab
 import com.cosmic.dailydiary.ui.DiaryViewModel
-import com.cosmic.dailydiary.ui.TabNavigationAction
 import com.cosmic.dailydiary.ui.components.FloatingNavItem
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.components.GlassFloatingNavBar
@@ -309,41 +307,9 @@ private fun CosmicDiaryRoot(
         DiaryTab.entries.map { FloatingNavItem(it.route, it.label, it.icon()) }
     }
 
-    fun navigateToTab(tab: DiaryTab) {
-        when (val action = DiaryNavLogic.resolveTabNavigation(currentRoute, tab)) {
-            TabNavigationAction.NoOp -> Unit
-            TabNavigationAction.PopToToday -> {
-                val popped = navController.popBackStack(
-                    route = DiaryTab.TODAY.route,
-                    inclusive = false,
-                    saveState = false
-                )
-                if (!popped) {
-                    navController.navigate(DiaryTab.TODAY.route) {
-                        popUpTo(navController.graph.findStartDestination().id) {
-                            inclusive = false
-                            saveState = false
-                        }
-                        launchSingleTop = true
-                        restoreState = false
-                    }
-                }
-            }
-            is TabNavigationAction.NavigateToTab -> {
-                navController.navigate(action.route) {
-                    popUpTo(navController.graph.findStartDestination().id) {
-                        saveState = true
-                    }
-                    launchSingleTop = true
-                    restoreState = true
-                }
-            }
-        }
-    }
-
     LaunchedEffect(openTodayTrigger) {
         if (openTodayTrigger > 0) {
-            navigateToTab(DiaryTab.TODAY)
+            DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
         }
     }
 
@@ -376,8 +342,8 @@ private fun CosmicDiaryRoot(
                         themeStyle = themeStyle,
                         backupStatus = backupStatus,
                         onCycleTheme = viewModel::cycleThemeStyle,
-                        onOpenStats = { navigateToTab(DiaryTab.STATS) },
-                        onOpenBackupSettings = { navigateToTab(DiaryTab.SETTINGS) },
+                        onOpenStats = { DiaryNavLogic.performTabNavigation(navController, DiaryTab.STATS) },
+                        onOpenBackupSettings = { DiaryNavLogic.performTabNavigation(navController, DiaryTab.SETTINGS) },
                         onSelectMoodEntity = viewModel::selectMoodEntity,
                         onToggleActivity = viewModel::toggleActivity,
                         onAddActivity = viewModel::addCustomActivity,
@@ -414,11 +380,11 @@ private fun CosmicDiaryRoot(
                         onJumpToToday = viewModel::jumpToToday,
                         onWriteForDate = { date ->
                             viewModel.startNewEntryForDate(date)
-                            navigateToTab(DiaryTab.TODAY)
+                            DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
                         },
                         onEditEntry = { entry ->
                             viewModel.startEditing(entry)
-                            navigateToTab(DiaryTab.TODAY)
+                            DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
                         },
                         onDeleteEntry = viewModel::deleteEntry,
                         bottomContentPadding = bottomContentPadding
@@ -521,7 +487,9 @@ private fun CosmicDiaryRoot(
                     items = navItems,
                     selectedRoute = activeTab.route,
                     onSelect = { route ->
-                        DiaryTab.entries.firstOrNull { it.route == route }?.let(::navigateToTab)
+                        DiaryTab.entries.firstOrNull { it.route == route }?.let { tab ->
+                            DiaryNavLogic.performTabNavigation(navController, tab)
+                        }
                     }
                 )
             }
