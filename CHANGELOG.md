@@ -3,6 +3,19 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.11.0] - 2027-01-02
+
+### New Features
+- **Reset Settings to Default**: Added a dedicated confirmation-gated reset in Settings that restores theme, appearance, smart reminder toggle/time (+ WorkManager sync), haptics, sound effects, Screen Privacy (`FLAG_SECURE`), and auto-backup toggle back to defaults—while keeping App Lock/PIN, Biometrics, Custom Moods, Trash, and all diary entries/media untouched.
+- **Custom Moods Reset Controls**: Restore any modified built-in mood individually with the per-mood reset icon, or use **Reset All Moods to Default** (with confirmation) without deleting custom moods or breaking existing entries.
+- **Selected-Date Entries View**: The Entries screen now places a clean Frosted-Glass Bento **Month Calendar** at the top with small mood-colored indicator dots, defaults to **Today** (with a quick **Today** jump pill), and shows only the selected date's entries by default—with a **Write for this day** button on empty dates.
+
+### Improvements
+- **Smart Multi-Date Search & Filter**: Entries strictly stay in single-date mode until you enter a search query or apply a mood/`#tag`/activity filter, then seamlessly switch to multi-date results and snap back to the selected date once cleared.
+
+### Fixes
+- **Fixed Bottom Nav "Today" Tab Switching**: Replaced conflicting `restoreState`/`saveState` navigation back to the start destination with `DiaryNavLogic.resolveTabNavigation` and `popBackStack`, so tapping **Today** from `Entries`, `Goals`, `Stats`, `Settings`, `Trash`, or parameterized routes always switches back immediately and updates the active pill indicator.
+
 ## [v1.10.1] - 2027-01-02
 
 ### Fixes

@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -54,7 +55,10 @@ import com.cosmic.dailydiary.data.UpdateCheckResult
 import com.cosmic.dailydiary.data.UpdateChecker
 import com.cosmic.dailydiary.data.UpdateInfo
 import com.cosmic.dailydiary.security.BiometricHelper
+import com.cosmic.dailydiary.ui.DiaryNavLogic
+import com.cosmic.dailydiary.ui.DiaryTab
 import com.cosmic.dailydiary.ui.DiaryViewModel
+import com.cosmic.dailydiary.ui.TabNavigationAction
 import com.cosmic.dailydiary.ui.components.FloatingNavItem
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.components.GlassFloatingNavBar
@@ -77,18 +81,12 @@ import com.cosmic.dailydiary.widget.DailyDiaryWidgetContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private const val TRASH_ROUTE = "trash"
-
-private enum class DiaryTab(
-    val route: String,
-    val label: String,
-    val icon: ImageVector
-) {
-    TODAY("today", "Today", Icons.Rounded.EditNote),
-    CALENDAR("calendar", "Entries", Icons.Rounded.CalendarMonth),
-    GOALS("goals", "Goals", Icons.Rounded.Flag),
-    STATS("stats", "Stats", Icons.Rounded.Insights),
-    SETTINGS("settings", "Settings", Icons.Rounded.Settings)
+private fun DiaryTab.icon(): ImageVector = when (this) {
+    DiaryTab.TODAY -> Icons.Rounded.EditNote
+    DiaryTab.CALENDAR -> Icons.Rounded.CalendarMonth
+    DiaryTab.GOALS -> Icons.Rounded.Flag
+    DiaryTab.STATS -> Icons.Rounded.Insights
+    DiaryTab.SETTINGS -> Icons.Rounded.Settings
 }
 
 class MainActivity : FragmentActivity() {
@@ -300,18 +298,52 @@ private fun CosmicDiaryRoot(
     val soundEffectsEnabled by viewModel.soundEffectsEnabled.collectAsState()
     val backupStatus by viewModel.backupStatus.collectAsState()
 
+    val activeTab = DiaryNavLogic.resolveActiveTab(currentRoute)
+
     val today = rememberCurrentDate()
     LaunchedEffect(today) {
         viewModel.refreshCurrentDate(today)
     }
 
-    LaunchedEffect(openTodayTrigger) {
-        if (openTodayTrigger > 0 && currentRoute != DiaryTab.TODAY.route) {
-            navController.navigate(DiaryTab.TODAY.route) {
-                popUpTo(DiaryTab.TODAY.route) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+    val navItems = remember {
+        DiaryTab.entries.map { FloatingNavItem(it.route, it.label, it.icon()) }
+    }
+
+    fun navigateToTab(tab: DiaryTab) {
+        when (val action = DiaryNavLogic.resolveTabNavigation(currentRoute, tab)) {
+            TabNavigationAction.NoOp -> Unit
+            TabNavigationAction.PopToToday -> {
+                val popped = navController.popBackStack(
+                    route = DiaryTab.TODAY.route,
+                    inclusive = false,
+                    saveState = false
+                )
+                if (!popped) {
+                    navController.navigate(DiaryTab.TODAY.route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            inclusive = false
+                            saveState = false
+                        }
+                        launchSingleTop = true
+                        restoreState = false
+                    }
+                }
             }
+            is TabNavigationAction.NavigateToTab -> {
+                navController.navigate(action.route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(openTodayTrigger) {
+        if (openTodayTrigger > 0) {
+            navigateToTab(DiaryTab.TODAY)
         }
     }
 
@@ -324,20 +356,6 @@ private fun CosmicDiaryRoot(
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomContentPadding = if (isImeVisible) 24.dp else navBarBottomPadding + 116.dp
-
-    val navItems = remember {
-        DiaryTab.entries.map { FloatingNavItem(it.route, it.label, it.icon) }
-    }
-
-    fun navigateToTab(tab: DiaryTab) {
-        if (currentRoute != tab.route) {
-            navController.navigate(tab.route) {
-                popUpTo(DiaryTab.TODAY.route) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
-        }
-    }
 
     GlassAmbientBackground {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -393,6 +411,11 @@ private fun CosmicDiaryRoot(
                         onPreviousMonth = viewModel::previousMonth,
                         onNextMonth = viewModel::nextMonth,
                         onSelectDate = viewModel::selectCalendarDate,
+                        onJumpToToday = viewModel::jumpToToday,
+                        onWriteForDate = { date ->
+                            viewModel.startNewEntryForDate(date)
+                            navigateToTab(DiaryTab.TODAY)
+                        },
                         onEditEntry = { entry ->
                             viewModel.startEditing(entry)
                             navigateToTab(DiaryTab.TODAY)
@@ -440,7 +463,8 @@ private fun CosmicDiaryRoot(
                         onScreenPrivacyChange = viewModel::setScreenPrivacyEnabled,
                         onHapticsChange = viewModel::setHapticsEnabled,
                         onSoundEffectsChange = viewModel::setSoundEffectsEnabled,
-                        onOpenTrash = { navController.navigate(TRASH_ROUTE) },
+                        onResetGeneralSettings = viewModel::resetGeneralSettings,
+                        onOpenTrash = { navController.navigate(DiaryNavLogic.TRASH_ROUTE) },
                         onRefreshWidget = viewModel::refreshWidget,
                         onSmartReminderEnabledChange = viewModel::setSmartReminderEnabled,
                         onSmartReminderTimeChange = viewModel::setSmartReminderTime,
@@ -451,6 +475,8 @@ private fun CosmicDiaryRoot(
                         onSaveMood = viewModel::saveMood,
                         onSetMoodArchived = viewModel::setMoodArchived,
                         onDeleteMood = viewModel::deleteMood,
+                        onResetMood = viewModel::resetMoodToDefault,
+                        onResetAllDefaultMoods = viewModel::resetAllDefaultMoods,
                         onAddActivity = viewModel::addCustomActivity,
                         onUpdateActivity = viewModel::updateActivity,
                         onSetActivityArchived = viewModel::setActivityArchived,
@@ -472,7 +498,7 @@ private fun CosmicDiaryRoot(
                         bottomContentPadding = bottomContentPadding
                     )
                 }
-                composable(TRASH_ROUTE) {
+                composable(DiaryNavLogic.TRASH_ROUTE) {
                     TrashScreen(
                         trashedEntries = trashedEntries,
                         moods = moods,
@@ -486,14 +512,14 @@ private fun CosmicDiaryRoot(
             }
 
             AnimatedVisibility(
-                visible = !isImeVisible && currentRoute != TRASH_ROUTE,
+                visible = !isImeVisible && DiaryNavLogic.baseRoute(currentRoute) != DiaryNavLogic.TRASH_ROUTE,
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 GlassFloatingNavBar(
                     items = navItems,
-                    selectedRoute = currentRoute,
+                    selectedRoute = activeTab.route,
                     onSelect = { route ->
                         DiaryTab.entries.firstOrNull { it.route == route }?.let(::navigateToTab)
                     }

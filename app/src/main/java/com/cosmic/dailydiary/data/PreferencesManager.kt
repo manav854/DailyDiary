@@ -122,6 +122,28 @@ class PreferencesManager(context: Context) {
         get() = prefs.getInt(KEY_SMART_REMINDER_MINUTE, 0).coerceIn(0, 59)
         set(value) = prefs.edit().putInt(KEY_SMART_REMINDER_MINUTE, value.coerceIn(0, 59)).apply()
 
+    /**
+     * Resets only general app preferences back to their factory defaults.
+     * Deliberately preserves App Lock/PIN, Biometrics, backup history, seeded flags,
+     * and version tracking.
+     */
+    fun resetGeneralSettings() {
+        prefs.edit()
+            .putString(KEY_THEME_STYLE, AppThemeStyle.MATERIAL_YOU.name)
+            .putString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+            .putBoolean(KEY_AUTO_BACKUP_ENABLED, true)
+            .putBoolean(KEY_SCREEN_PRIVACY_ENABLED, false)
+            .putBoolean(KEY_HAPTICS_ENABLED, true)
+            .putBoolean(KEY_SOUND_EFFECTS_ENABLED, true)
+            .putBoolean(KEY_REMINDER_ENABLED, false)
+            .putInt(KEY_REMINDER_HOUR, 21)
+            .putInt(KEY_REMINDER_MINUTE, 0)
+            .putBoolean(KEY_SMART_REMINDER_ENABLED, false)
+            .putInt(KEY_SMART_REMINDER_HOUR, 21)
+            .putInt(KEY_SMART_REMINDER_MINUTE, 0)
+            .apply()
+    }
+
     var pinEnabled: Boolean
         get() = prefs.getBoolean(KEY_PIN_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_PIN_ENABLED, value).apply()

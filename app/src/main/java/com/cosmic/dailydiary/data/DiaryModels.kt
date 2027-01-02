@@ -184,6 +184,15 @@ object DefaultMoods {
             sortOrder = 5
         )
     )
+
+    fun defaultForKey(key: String): MoodEntity? =
+        list.firstOrNull { it.key == key }
+
+    fun isModifiedDefault(mood: MoodEntity): Boolean {
+        if (!mood.isDefault) return false
+        val original = defaultForKey(mood.key) ?: return false
+        return mood != original
+    }
 }
 
 enum class WritingTemplate(

@@ -2,12 +2,16 @@ package com.cosmic.dailydiary.ui
 
 import android.content.Context
 import com.cosmic.dailydiary.data.ActivityCategory
+import com.cosmic.dailydiary.data.AppThemeStyle
 import com.cosmic.dailydiary.data.BackupManager
 import com.cosmic.dailydiary.data.DefaultActivities
+import com.cosmic.dailydiary.data.DefaultMoods
 import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.FakeSharedPreferences
 import com.cosmic.dailydiary.data.Mood
+import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.PreferencesManager
+import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.data.mockAppContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -615,5 +619,265 @@ class DiaryViewModelTest {
         vm.setSoundEffectsEnabled(true)
         assertTrue(vm.hapticsEnabled.value)
         assertTrue(vm.soundEffectsEnabled.value)
+    }
+
+    @Test
+    fun resetGeneralSettings_preservesPinBiometricsCustomMoodsTrashAndDiaryEntries() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
+        // Seed diary entry, trashed entry, and custom mood
+        val activeEntry = DiaryEntry(
+            id = 1L,
+            date = LocalDate.now().toString(),
+            moodLevel = 5,
+            customMoodKey = "MOOD_ZEN",
+            activitiesCsv = "STUDY",
+            prompt = "Prompt",
+            note = "Active note"
+        )
+        val trashedEntry = DiaryEntry(
+            id = 2L,
+            date = LocalDate.now().minusDays(2).toString(),
+            moodLevel = 2,
+            activitiesCsv = "",
+            prompt = "",
+            note = "Trashed note",
+            deletedAt = System.currentTimeMillis()
+        )
+        dao.upsertEntry(activeEntry)
+        dao.upsertEntry(trashedEntry)
+        val customMood = MoodEntity(
+            key = "MOOD_ZEN",
+            level = 4,
+            label = "Zen",
+            iconKey = "spa",
+            colorHex = 0xFF2EC4B6L,
+            secondaryColorHex = 0xFF80E5DCL,
+            isDefault = false,
+            sortOrder = 20
+        )
+        dao.upsertMood(customMood)
+
+        // Mutate general preferences AND security preferences
+        vm.setThemeStyle(AppThemeStyle.AMOLED_DARK)
+        vm.setThemeMode(ThemeMode.DARK)
+        vm.setScreenPrivacyEnabled(true)
+        vm.setHapticsEnabled(false)
+        vm.setSoundEffectsEnabled(false)
+        vm.setSmartReminderTime(8, 45)
+        vm.setSmartReminderEnabled(true)
+        vm.setAutoBackupEnabled(false)
+        prefs.setPin("5678")
+        vm.setBiometricEnabled(true)
+
+        vm.resetGeneralSettings()
+
+        // General preferences restored to defaults
+        assertEquals(AppThemeStyle.MATERIAL_YOU, vm.themeStyle.value)
+        assertEquals(ThemeMode.SYSTEM, vm.themeMode.value)
+        assertFalse(vm.screenPrivacyEnabled.value)
+        assertTrue(vm.hapticsEnabled.value)
+        assertTrue(vm.soundEffectsEnabled.value)
+        assertFalse(vm.smartReminderEnabled.value)
+        assertEquals(21, vm.smartReminderHour.value)
+        assertEquals(0, vm.smartReminderMinute.value)
+        assertTrue(vm.backupStatus.value.autoBackupEnabled)
+
+        // Security, custom moods, trash, and entries remain untouched
+        assertTrue(prefs.pinEnabled)
+        assertTrue(prefs.verifyPin("5678"))
+        assertTrue(vm.biometricEnabled.value)
+        assertTrue(prefs.biometricEnabled)
+        assertTrue(dao.getAllMoodsOnce().any { it.key == "MOOD_ZEN" && it.label == "Zen" })
+        assertEquals(1, dao.getAllEntriesOnce().size)
+        assertEquals(1, dao.getTrashedEntriesOnce().size)
+    }
+
+    @Test
+    fun resetMoods_individualAndAll_restoreDefaultsWithoutBreakingEntriesOrCustomMoods() = runTest {
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
+        val entryRad = DiaryEntry(
+            id = 10L,
+            date = "2027-01-01",
+            moodLevel = 5,
+            customMoodKey = "RAD",
+            activitiesCsv = "MUSIC",
+            prompt = "",
+            note = "Referenced RAD"
+        )
+        val entryCustom = DiaryEntry(
+            id = 11L,
+            date = "2027-01-02",
+            moodLevel = 4,
+            customMoodKey = "MOOD_COZY",
+            activitiesCsv = "",
+            prompt = "",
+            note = "Referenced custom mood"
+        )
+        dao.upsertEntry(entryRad)
+        dao.upsertEntry(entryCustom)
+
+        val customMood = MoodEntity(
+            key = "MOOD_COZY",
+            level = 4,
+            label = "Cozy",
+            iconKey = "spa",
+            colorHex = 0xFF81B29AL,
+            secondaryColorHex = 0xFFB5D4C5L,
+            isDefault = false,
+            sortOrder = 50
+        )
+        dao.upsertMood(customMood)
+
+        // Modify two built-in moods (RAD renamed/recolored, GOOD archived/renamed)
+        val radDefault = DefaultMoods.defaultForKey("RAD")!!
+        val goodDefault = DefaultMoods.defaultForKey("GOOD")!!
+        val modifiedRad = radDefault.copy(label = "Epic", colorHex = 0xFF5E60CEL, isArchived = true)
+        val modifiedGood = goodDefault.copy(label = "Chill", cosmicTag = "Calm")
+        dao.upsertMood(modifiedRad)
+        dao.upsertMood(modifiedGood)
+
+        assertTrue(DefaultMoods.isModifiedDefault(modifiedRad))
+        assertTrue(DefaultMoods.isModifiedDefault(modifiedGood))
+        assertFalse(DefaultMoods.isModifiedDefault(radDefault))
+        assertFalse(DefaultMoods.isModifiedDefault(customMood))
+
+        // 1. Individual reset restores only RAD; GOOD stays modified
+        vm.resetMoodToDefault("RAD")
+        val afterSingle = dao.getAllMoodsOnce().associateBy { it.key }
+        assertEquals(radDefault, afterSingle["RAD"])
+        assertEquals("Chill", afterSingle["GOOD"]?.label)
+        assertEquals("Cozy", afterSingle["MOOD_COZY"]?.label)
+
+        // 2. Full reset restores all built-in moods while preserving custom mood & all entries
+        vm.resetAllDefaultMoods()
+        val afterAll = dao.getAllMoodsOnce().associateBy { it.key }
+        DefaultMoods.list.forEach { expected ->
+            assertEquals(expected, afterAll[expected.key])
+        }
+        assertEquals(customMood, afterAll["MOOD_COZY"])
+        assertEquals(listOf(entryCustom, entryRad).map { it.id }.toSet(), dao.getAllEntriesOnce().map { it.id }.toSet())
+        assertEquals("RAD", dao.getEntryById(10L)?.customMoodKey)
+        assertEquals("MOOD_COZY", dao.getEntryById(11L)?.customMoodKey)
+    }
+
+    @Test
+    fun calendarSelectionAndEntriesDisplay_defaultToTodaySwitchToMultiDateOnSearchOrFilterAndReturnOnClear() = runTest {
+        val today = LocalDate.now()
+        val vm = DiaryViewModel(dao, prefs, context, ioDispatcher = testDispatcher)
+        assertEquals(today, vm.selectedCalendarDate.value)
+
+        // Tapping the same date stays selected (never clears to null / "all entries")
+        val pastDate = today.minusDays(5)
+        vm.selectCalendarDate(pastDate)
+        assertEquals(pastDate, vm.selectedCalendarDate.value)
+        vm.selectCalendarDate(pastDate)
+        assertEquals(pastDate, vm.selectedCalendarDate.value)
+
+        // Jump to today restores both date and month
+        vm.jumpToToday()
+        assertEquals(today, vm.selectedCalendarDate.value)
+        assertEquals(java.time.YearMonth.from(today), vm.displayedMonth.value)
+
+        // "Write for this day" opens a fresh composer targeting that past date
+        vm.startNewEntryForDate(pastDate)
+        assertEquals(pastDate, vm.composer.value.date)
+        assertEquals(null, vm.composer.value.editingEntryId)
+
+        // Smart Entries display: single selected date by default vs multi-date during search/filter
+        val eToday = DiaryEntry(
+            id = 1L,
+            date = "2027-01-02",
+            moodLevel = 5,
+            activitiesCsv = "STUDY",
+            prompt = "",
+            note = "Morning coffee #focus",
+            tagsCsv = "focus"
+        )
+        val eYesterday = DiaryEntry(
+            id = 2L,
+            date = "2027-01-01",
+            moodLevel = 5,
+            activitiesCsv = "MUSIC",
+            prompt = "",
+            note = "Evening coffee #relax",
+            tagsCsv = "relax"
+        )
+        val eLastWeek = DiaryEntry(
+            id = 3L,
+            date = "2026-12-26",
+            moodLevel = 2,
+            activitiesCsv = "WORK",
+            prompt = "",
+            note = "Busy deadline #focus",
+            tagsCsv = "focus"
+        )
+        val all = listOf(eToday, eYesterday, eLastWeek)
+        val selected = LocalDate.of(2027, 1, 2)
+
+        // Default (no search/filter): strictly selected date only
+        val defaultResult = DiaryViewModel.resolveEntriesDisplay(
+            entries = all,
+            query = "",
+            moodFilterLevel = null,
+            activityFilterKey = null,
+            selectedDate = selected,
+            activityMap = emptyMap(),
+            moodMap = emptyMap()
+        )
+        assertFalse(defaultResult.isMultiDateSearchActive)
+        assertEquals(listOf(eToday), defaultResult.entries)
+
+        // Keyword search: multi-date matches
+        val searchResult = DiaryViewModel.resolveEntriesDisplay(
+            entries = all,
+            query = "coffee",
+            moodFilterLevel = null,
+            activityFilterKey = null,
+            selectedDate = selected,
+            activityMap = emptyMap(),
+            moodMap = emptyMap()
+        )
+        assertTrue(searchResult.isMultiDateSearchActive)
+        assertEquals(listOf(eToday, eYesterday), searchResult.entries)
+
+        // #tag filter: multi-date matches
+        val tagResult = DiaryViewModel.resolveEntriesDisplay(
+            entries = all,
+            query = "",
+            moodFilterLevel = null,
+            activityFilterKey = null,
+            selectedDate = selected,
+            activityMap = emptyMap(),
+            moodMap = emptyMap(),
+            tagFilter = "focus"
+        )
+        assertTrue(tagResult.isMultiDateSearchActive)
+        assertEquals(listOf(eToday, eLastWeek), tagResult.entries)
+
+        // Mood filter: multi-date matches
+        val moodResult = DiaryViewModel.resolveEntriesDisplay(
+            entries = all,
+            query = "",
+            moodFilterLevel = 5,
+            activityFilterKey = null,
+            selectedDate = selected,
+            activityMap = emptyMap(),
+            moodMap = emptyMap()
+        )
+        assertTrue(moodResult.isMultiDateSearchActive)
+        assertEquals(listOf(eToday, eYesterday), moodResult.entries)
+
+        // Empty selected date with no filters returns empty list (triggers "Write for this day")
+        val emptyDateResult = DiaryViewModel.resolveEntriesDisplay(
+            entries = all,
+            query = "",
+            moodFilterLevel = null,
+            activityFilterKey = null,
+            selectedDate = LocalDate.of(2026, 12, 20),
+            activityMap = emptyMap(),
+            moodMap = emptyMap()
+        )
+        assertFalse(emptyDateResult.isMultiDateSearchActive)
+        assertTrue(emptyDateResult.entries.isEmpty())
     }
 }

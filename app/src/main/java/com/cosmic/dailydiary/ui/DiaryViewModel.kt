@@ -185,8 +185,8 @@ class DiaryViewModel(
     private val _displayedMonth = MutableStateFlow(YearMonth.from(initialToday))
     val displayedMonth: StateFlow<YearMonth> = _displayedMonth.asStateFlow()
 
-    private val _selectedCalendarDate = MutableStateFlow<LocalDate?>(null)
-    val selectedCalendarDate: StateFlow<LocalDate?> = _selectedCalendarDate.asStateFlow()
+    private val _selectedCalendarDate = MutableStateFlow(initialToday)
+    val selectedCalendarDate: StateFlow<LocalDate> = _selectedCalendarDate.asStateFlow()
 
     private val _themeStyle = MutableStateFlow(preferences.themeStyle)
     val themeStyle: StateFlow<AppThemeStyle> = _themeStyle.asStateFlow()
@@ -370,6 +370,12 @@ class DiaryViewModel(
         val previousToday = _currentDate.value
         if (today == previousToday) return
         _currentDate.value = today
+        if (_selectedCalendarDate.value == previousToday) {
+            _selectedCalendarDate.value = today
+            if (_displayedMonth.value == YearMonth.from(previousToday)) {
+                _displayedMonth.value = YearMonth.from(today)
+            }
+        }
         _composer.update { state ->
             val isUntouchedIdleDraft = state.editingEntryId == null &&
                 state.date == previousToday &&
@@ -392,6 +398,33 @@ class DiaryViewModel(
                 state
             }
         }
+    }
+
+    /**
+     * Resets only general preferences (theme, appearance, smart reminder + WorkManager,
+     * haptics, sound effects, Screen Privacy, auto-backup toggle) back to defaults.
+     * Leaves App Lock/PIN, Biometrics, Custom Moods, Trash, and all diary entries/media untouched.
+     */
+    fun resetGeneralSettings() {
+        preferences.resetGeneralSettings()
+        _themeStyle.value = preferences.themeStyle
+        _themeMode.value = preferences.themeMode
+        _screenPrivacyEnabled.value = preferences.screenPrivacyEnabled
+        _hapticsEnabled.value = preferences.hapticsEnabled
+        _soundEffectsEnabled.value = preferences.soundEffectsEnabled
+        _smartReminderEnabled.value = preferences.smartReminderEnabled
+        _smartReminderHour.value = preferences.smartReminderHour
+        _smartReminderMinute.value = preferences.smartReminderMinute
+        _backupStatus.update {
+            it.copy(
+                autoBackupEnabled = preferences.autoBackupEnabled,
+                lastBackupError = null
+            )
+        }
+        runCatching {
+            SmartReminderScheduler.cancel(appContext)
+        }
+        refreshWidget()
     }
 
     fun setThemeStyle(style: AppThemeStyle) {
@@ -834,6 +867,21 @@ class DiaryViewModel(
         )
     }
 
+    /** Opens a fresh composer targeting [date] (used by "Write for this day" in Entries). */
+    fun startNewEntryForDate(date: LocalDate) {
+        val now = System.currentTimeMillis()
+        val createdAt = if (date == _currentDate.value) {
+            now
+        } else {
+            date.atTime(LocalTime.now()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        _composer.value = ComposerState(
+            date = date,
+            createdAt = createdAt,
+            prompt = CosmicPrompts.promptForDate(date)
+        )
+    }
+
     fun deleteEntry(entry: DiaryEntry) {
         viewModelScope.launch {
             // Soft-delete into the 30-day Trash Bin; keep photos and audio memos intact on disk
@@ -971,6 +1019,32 @@ class DiaryViewModel(
                 _composer.update { it.copy(selectedMood = null, selectedMoodKey = "") }
             }
             triggerSilentAutoBackup()
+        }
+    }
+
+    /** Restores a single built-in mood to its original name, color, icon, and visibility without touching entries. */
+    fun resetMoodToDefault(key: String) {
+        val defaultMood = DefaultMoods.defaultForKey(key) ?: return
+        viewModelScope.launch {
+            dao.upsertMood(defaultMood)
+            if (_composer.value.selectedMoodKey == defaultMood.key) {
+                _composer.update { it.copy(selectedMood = Mood.fromLevel(defaultMood.level)) }
+            }
+            triggerSilentAutoBackup()
+            refreshWidget()
+        }
+    }
+
+    /** Restores all 5 built-in moods to their defaults while keeping custom moods and diary entries untouched. */
+    fun resetAllDefaultMoods() {
+        viewModelScope.launch {
+            dao.replaceMoods(DefaultMoods.list)
+            val currentKey = _composer.value.selectedMoodKey
+            DefaultMoods.defaultForKey(currentKey)?.let { restored ->
+                _composer.update { it.copy(selectedMood = Mood.fromLevel(restored.level)) }
+            }
+            triggerSilentAutoBackup()
+            refreshWidget()
         }
     }
 
@@ -1180,8 +1254,18 @@ class DiaryViewModel(
         _displayedMonth.update { it.plusMonths(1) }
     }
 
-    fun selectCalendarDate(date: LocalDate?) {
-        _selectedCalendarDate.update { current -> if (current == date) null else date }
+    fun selectCalendarDate(date: LocalDate) {
+        _selectedCalendarDate.value = date
+        val targetMonth = YearMonth.from(date)
+        if (_displayedMonth.value != targetMonth) {
+            _displayedMonth.value = targetMonth
+        }
+    }
+
+    fun jumpToToday() {
+        val today = _currentDate.value
+        _displayedMonth.value = YearMonth.from(today)
+        _selectedCalendarDate.value = today
     }
 
     // ---- Backup & Export ----
@@ -1582,6 +1666,48 @@ class DiaryViewModel(
         ): List<DiaryEntry> {
             val existingKeys = existing.mapTo(HashSet(existing.size)) { entryDedupKey(it) }
             return incoming.filter { entry -> existingKeys.add(entryDedupKey(entry)) }
+        }
+
+        internal data class EntriesDisplayResult(
+            val entries: List<DiaryEntry>,
+            val isMultiDateSearchActive: Boolean
+        )
+
+        /**
+         * Resolves entries shown on the Entries screen:
+         * - When no search query or mood/#tag/activity filter is active, strictly returns entries
+         *   for [selectedDate] only (never dumping the full history list).
+         * - When any search query or filter is active, searches across all dates and returns
+         *   matching entries; clearing them immediately restores single-date view.
+         */
+        internal fun resolveEntriesDisplay(
+            entries: List<DiaryEntry>,
+            query: String,
+            moodFilterLevel: Int?,
+            activityFilterKey: String?,
+            selectedDate: LocalDate,
+            activityMap: Map<String, ActivityEntity>,
+            moodMap: Map<String, MoodEntity>,
+            tagFilter: String? = null
+        ): EntriesDisplayResult {
+            val isMultiDateSearchActive = query.isNotBlank() ||
+                moodFilterLevel != null ||
+                activityFilterKey != null ||
+                !tagFilter.isNullOrBlank()
+            val matched = filterEntries(
+                entries = entries,
+                query = query,
+                moodFilterLevel = moodFilterLevel,
+                activityFilterKey = activityFilterKey,
+                selectedDate = if (isMultiDateSearchActive) null else selectedDate,
+                activityMap = activityMap,
+                moodMap = moodMap,
+                tagFilter = tagFilter
+            )
+            return EntriesDisplayResult(
+                entries = matched,
+                isMultiDateSearchActive = isMultiDateSearchActive
+            )
         }
 
         internal fun filterEntries(

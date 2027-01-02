@@ -1,6 +1,7 @@
 package com.cosmic.dailydiary.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -26,8 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -45,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +67,8 @@ import com.cosmic.dailydiary.ui.components.EntryCard
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodOnColor
@@ -73,19 +82,23 @@ import java.util.Locale
 @Composable
 fun CalendarScreen(
     displayedMonth: YearMonth,
-    selectedDate: LocalDate?,
+    selectedDate: LocalDate,
     entries: List<DiaryEntry>,
     activities: List<ActivityEntity>,
     moods: List<MoodEntity> = emptyList(),
     availableTags: List<Pair<String, Int>> = emptyList(),
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
-    onSelectDate: (LocalDate?) -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onJumpToToday: () -> Unit = {},
+    onWriteForDate: (LocalDate) -> Unit = {},
     onEditEntry: (DiaryEntry) -> Unit,
     onDeleteEntry: (DiaryEntry) -> Unit,
     bottomContentPadding: Dp = 116.dp,
     modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
     val today = rememberCurrentDate()
@@ -100,7 +113,7 @@ fun CalendarScreen(
     val moodMap = remember(moods) { moods.associateBy { it.key } }
     val entriesByDate = remember(entries) { entries.groupBy { it.date } }
 
-    val filteredEntries = remember(
+    val displayResult = remember(
         entries,
         searchQuery,
         moodFilterLevel,
@@ -110,7 +123,7 @@ fun CalendarScreen(
         activityMap,
         moodMap
     ) {
-        DiaryViewModel.filterEntries(
+        DiaryViewModel.resolveEntriesDisplay(
             entries = entries,
             query = searchQuery,
             moodFilterLevel = moodFilterLevel,
@@ -125,12 +138,16 @@ fun CalendarScreen(
     val activeFilterCount = (if (moodFilterLevel != null) 1 else 0) +
         (if (activityFilterKey != null) 1 else 0) +
         (if (tagFilter != null) 1 else 0)
-    val hasAnyFilter = searchQuery.isNotBlank() || activeFilterCount > 0 || selectedDate != null
+    val isSearchOrFilterActive = displayResult.isMultiDateSearchActive
+    val displayedEntries = displayResult.entries
     val filterActivities = remember(activities) { activities.filter { !it.isArchived } }
-    val selectedDateFormatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy") }
+    val selectedDateFormatter = remember { DateTimeFormatter.ofPattern("EEE, MMM d, yyyy") }
+    val shortDateFormatter = remember { DateTimeFormatter.ofPattern("MMM d, yyyy") }
     val monthLabel = remember(displayedMonth) {
         "${displayedMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${displayedMonth.year}"
     }
+    val isShowingCurrentMonthAndToday =
+        displayedMonth == YearMonth.from(today) && selectedDate == today
 
     LazyColumn(
         modifier = modifier
@@ -140,13 +157,213 @@ fun CalendarScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column {
-                Text("TIMELINE", style = MaterialTheme.typography.labelMedium, color = accent)
-                Text("Calendar & Entries", style = MaterialTheme.typography.displaySmall, color = palette.textPrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("TIMELINE", style = MaterialTheme.typography.labelMedium, color = accent)
+                    Text("Entries", style = MaterialTheme.typography.displaySmall, color = palette.textPrimary)
+                }
+                if (!isShowingCurrentMonthAndToday) {
+                    GlassPillSurface(
+                        accentTint = accent,
+                        onClick = {
+                            feedback.play(FeedbackEvent.TAP, view)
+                            onJumpToToday()
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Today,
+                                contentDescription = "Jump to today",
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Today",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // Search & Filter Card
+        // Frosted-Glass Bento Month Calendar (with small mood-colored indicator dots)
+        item {
+            GlassCard(shape = RoundedCornerShape(26.dp), contentPadding = 16.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = {
+                        feedback.play(FeedbackEvent.TAP, view)
+                        onPreviousMonth()
+                    }) {
+                        Text("‹", fontSize = 26.sp, color = accent, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = monthLabel,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        feedback.play(FeedbackEvent.TAP, view)
+                        onNextMonth()
+                    }) {
+                        Text("›", fontSize = 26.sp, color = accent, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    listOf("M", "T", "W", "T", "F", "S", "S").forEach { day ->
+                        Text(
+                            text = day,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textMuted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                val firstDay = displayedMonth.atDay(1)
+                val leadingEmpty = firstDay.dayOfWeek.value - 1
+                val daysInMonth = displayedMonth.lengthOfMonth()
+                val rows = (leadingEmpty + daysInMonth + 6) / 7
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (row in 0 until rows) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            for (col in 0 until 7) {
+                                val cellIndex = row * 7 + col
+                                val dayNumber = cellIndex - leadingEmpty + 1
+                                if (dayNumber in 1..daysInMonth) {
+                                    val date = displayedMonth.atDay(dayNumber)
+                                    val dayEntries = entriesByDate[date.toString()].orEmpty()
+                                    val isToday = date == today
+                                    val isSelected = date == selectedDate
+                                    val dotColors = dayEntries
+                                        .take(3)
+                                        .map { entry ->
+                                            moodMap[entry.customMoodKey]?.let { Color(it.colorHex) }
+                                                ?: entry.mood.color
+                                        }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(13.dp))
+                                            .background(
+                                                when {
+                                                    isSelected -> accent.copy(alpha = if (palette.isDark) 0.24f else 0.16f)
+                                                    dayEntries.isNotEmpty() -> palette.glassChipFill.copy(alpha = if (palette.isDark) 0.92f else 0.95f)
+                                                    else -> palette.glassChipFill.copy(alpha = if (palette.isDark) 0.45f else 0.55f)
+                                                }
+                                            )
+                                            .border(
+                                                width = when {
+                                                    isSelected -> 2.dp
+                                                    isToday -> 1.25.dp
+                                                    else -> 0.5.dp
+                                                },
+                                                color = when {
+                                                    isSelected -> accent
+                                                    isToday -> accent.copy(alpha = 0.7f)
+                                                    else -> palette.borderSubtle
+                                                },
+                                                shape = RoundedCornerShape(13.dp)
+                                            )
+                                            .clickable {
+                                                feedback.play(FeedbackEvent.TAP, view)
+                                                onSelectDate(date)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = dayNumber.toString(),
+                                                fontSize = 13.sp,
+                                                lineHeight = 15.sp,
+                                                fontWeight = if (isSelected || isToday || dayEntries.isNotEmpty()) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.Normal
+                                                },
+                                                color = when {
+                                                    isSelected -> accent
+                                                    isToday -> accent
+                                                    dayEntries.isNotEmpty() -> palette.textPrimary
+                                                    else -> palette.textSecondary
+                                                },
+                                                maxLines = 1
+                                            )
+                                            if (dotColors.isNotEmpty()) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    dotColors.forEach { dotColor ->
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(if (dotColors.size == 1) 6.dp else 5.dp)
+                                                                .clip(CircleShape)
+                                                                .background(dotColor)
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Spacer(modifier = Modifier.size(6.dp))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Mood.entries.forEach { mood ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(mood.color))
+                            Text(mood.label, style = MaterialTheme.typography.labelMedium, color = palette.textMuted, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Search & Filter Card (switches to multi-date results only when active)
         item {
             GlassCard(shape = RoundedCornerShape(24.dp), contentPadding = 12.dp) {
                 Row(
@@ -159,7 +376,7 @@ fun CalendarScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                "Search notes, #tags, prompts…",
+                                "Search all dates, #tags, prompts…",
                                 color = palette.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -191,7 +408,10 @@ fun CalendarScreen(
                     GlassPillSurface(
                         shape = RoundedCornerShape(14.dp),
                         accentTint = if (showFilters || activeFilterCount > 0) accent else null,
-                        onClick = { showFilters = !showFilters }
+                        onClick = {
+                            feedback.play(FeedbackEvent.TAP, view)
+                            showFilters = !showFilters
+                        }
                     ) {
                         Box(modifier = Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
                             Icon(
@@ -248,7 +468,10 @@ fun CalendarScreen(
                                 val selected = moodFilterLevel == mood.level
                                 FilterChip(
                                     selected = selected,
-                                    onClick = { moodFilterLevel = if (selected) null else mood.level },
+                                    onClick = {
+                                        feedback.play(FeedbackEvent.TAP, view)
+                                        moodFilterLevel = if (selected) null else mood.level
+                                    },
                                     label = { Text(mood.label, maxLines = 1) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = palette.glassChipFill,
@@ -278,7 +501,10 @@ fun CalendarScreen(
                                     val selected = tagFilter == tag
                                     FilterChip(
                                         selected = selected,
-                                        onClick = { tagFilter = if (selected) null else tag },
+                                        onClick = {
+                                            feedback.play(FeedbackEvent.TAP, view)
+                                            tagFilter = if (selected) null else tag
+                                        },
                                         label = { Text("#$tag · $count", maxLines = 1) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             containerColor = palette.glassChipFill,
@@ -308,7 +534,10 @@ fun CalendarScreen(
                                 val selected = activityFilterKey == act.key
                                 FilterChip(
                                     selected = selected,
-                                    onClick = { activityFilterKey = if (selected) null else act.key },
+                                    onClick = {
+                                        feedback.play(FeedbackEvent.TAP, view)
+                                        activityFilterKey = if (selected) null else act.key
+                                    },
                                     label = { Text("${act.emoji} ${act.label}", maxLines = 1) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = palette.glassChipFill,
@@ -330,180 +559,36 @@ fun CalendarScreen(
             }
         }
 
-        // Monthly color-coded mood calendar
-        item {
-            GlassCard(contentPadding = 16.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    IconButton(onClick = onPreviousMonth) {
-                        Text("‹", fontSize = 26.sp, color = accent, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        text = monthLabel,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = onNextMonth) {
-                        Text("›", fontSize = 26.sp, color = accent, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    listOf("M", "T", "W", "T", "F", "S", "S").forEach { day ->
-                        Text(
-                            text = day,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.textMuted,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                val firstDay = displayedMonth.atDay(1)
-                val leadingEmpty = firstDay.dayOfWeek.value - 1
-                val daysInMonth = displayedMonth.lengthOfMonth()
-                val rows = (leadingEmpty + daysInMonth + 6) / 7
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (row in 0 until rows) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            for (col in 0 until 7) {
-                                val cellIndex = row * 7 + col
-                                val dayNumber = cellIndex - leadingEmpty + 1
-                                if (dayNumber in 1..daysInMonth) {
-                                    val date = displayedMonth.atDay(dayNumber)
-                                    val dayEntries = entriesByDate[date.toString()].orEmpty()
-                                    val avgMood = if (dayEntries.isNotEmpty()) {
-                                        Mood.fromAverage(dayEntries.map { it.mood.level }.average())
-                                    } else null
-                                    val isToday = date == today
-                                    val isSelected = date == selectedDate
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(avgMood?.color ?: palette.glassChipFill)
-                                            .border(
-                                                width = when {
-                                                    isSelected -> 2.5.dp
-                                                    isToday && avgMood == null -> 1.5.dp
-                                                    else -> 0.5.dp
-                                                },
-                                                color = when {
-                                                    isSelected -> palette.textPrimary
-                                                    isToday && avgMood == null -> accent
-                                                    avgMood != null -> Color.White.copy(alpha = 0.35f)
-                                                    else -> palette.borderSubtle
-                                                },
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                            .clickable { onSelectDate(date) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = dayNumber.toString(),
-                                                fontSize = if (dayEntries.size > 1) 11.sp else 13.sp,
-                                                lineHeight = if (dayEntries.size > 1) 12.sp else 15.sp,
-                                                fontWeight = if (avgMood != null || isToday || isSelected) {
-                                                    FontWeight.Bold
-                                                } else FontWeight.Normal,
-                                                color = when {
-                                                    avgMood != null -> MoodOnColor
-                                                    isToday -> accent
-                                                    else -> palette.textSecondary
-                                                },
-                                                maxLines = 1
-                                            )
-                                            if (dayEntries.size > 1) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(MoodOnColor.copy(alpha = 0.85f))
-                                                        .padding(horizontal = 4.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "${dayEntries.size}",
-                                                        fontSize = 8.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color.White,
-                                                        lineHeight = 9.sp,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Mood.entries.forEach { mood ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(mood.color))
-                            Text(mood.label, style = MaterialTheme.typography.labelMedium, color = palette.textMuted, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-
+        // Section Header: strictly Selected Date by default, or Search/Filter Results across all dates
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val heading = if (isSearchOrFilterActive) {
+                    "Search Results (${displayedEntries.size})"
+                } else if (selectedDate == today) {
+                    "Today · ${selectedDate.format(shortDateFormatter)}"
+                } else {
+                    selectedDate.format(selectedDateFormatter)
+                }
                 Text(
-                    text = if (selectedDate != null) {
-                        "${selectedDate.format(selectedDateFormatter)} (${filteredEntries.size})"
-                    } else if (hasAnyFilter) {
-                        "Filtered (${filteredEntries.size})"
-                    } else {
-                        "All Entries (${filteredEntries.size})"
-                    },
+                    text = heading,
                     style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
-                if (hasAnyFilter) {
+                if (isSearchOrFilterActive) {
                     GlassPillSurface(
                         onClick = {
+                            feedback.play(FeedbackEvent.TAP, view)
                             searchQuery = ""
                             moodFilterLevel = null
                             activityFilterKey = null
                             tagFilter = null
-                            onSelectDate(null)
                         }
                     ) {
                         Row(
@@ -515,35 +600,92 @@ fun CalendarScreen(
                             Text("Clear", style = MaterialTheme.typography.labelMedium, color = palette.textPrimary)
                         }
                     }
+                } else if (displayedEntries.isNotEmpty()) {
+                    GlassPillSurface(accentTint = accent) {
+                        Text(
+                            text = if (displayedEntries.size == 1) "1 entry" else "${displayedEntries.size} entries",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }
 
-        if (filteredEntries.isEmpty()) {
+        if (displayedEntries.isEmpty()) {
             item {
-                GlassCard(contentPadding = 24.dp) {
-                    Text(
-                        text = if (hasAnyFilter) {
-                            "No entries match your search or filters."
+                GlassCard(shape = RoundedCornerShape(24.dp), contentPadding = 24.dp) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (isSearchOrFilterActive) {
+                            Text(
+                                text = "No entries match your search or filters.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Clear filters to return to ${selectedDate.format(shortDateFormatter)}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textMuted,
+                                textAlign = TextAlign.Center
+                            )
                         } else {
-                            "No entries yet. Head over to Today and capture your first cosmic moment!"
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                            Text(
+                                text = if (selectedDate == today) {
+                                    "No entry for today yet."
+                                } else {
+                                    "No entry for ${selectedDate.format(shortDateFormatter)}."
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Capture a mood, note, photo, or voice memo for this day.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = {
+                                    feedback.play(FeedbackEvent.TAP, view)
+                                    onWriteForDate(selectedDate)
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accent,
+                                    contentColor = palette.onAccent
+                                ),
+                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.EditNote,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Write for this day", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
         } else {
-            items(filteredEntries, key = { it.id }) { entry ->
+            items(displayedEntries, key = { it.id }) { entry ->
                 EntryCard(
                     entry = entry,
                     activityMap = activityMap,
                     moodMap = moodMap,
                     onEdit = onEditEntry,
                     onDelete = onDeleteEntry,
-                    showDate = true,
+                    showDate = isSearchOrFilterActive,
                     onTagClick = { clicked ->
                         tagFilter = if (tagFilter == clicked) null else clicked
                     }
@@ -552,3 +694,4 @@ fun CalendarScreen(
         }
     }
 }
+

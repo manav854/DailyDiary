@@ -66,6 +66,7 @@ import androidx.compose.material.icons.rounded.MoveToInbox
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
@@ -137,6 +138,7 @@ import com.cosmic.dailydiary.data.BackupFileFormat
 import com.cosmic.dailydiary.data.BackupManager
 import com.cosmic.dailydiary.data.BugReportHelper
 import com.cosmic.dailydiary.data.ChangelogFormatter
+import com.cosmic.dailydiary.data.DefaultMoods
 import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.ExportDateRange
 import com.cosmic.dailydiary.data.ExportFormat
@@ -242,6 +244,7 @@ fun SettingsScreen(
     onScreenPrivacyChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
     onSoundEffectsChange: (Boolean) -> Unit = {},
+    onResetGeneralSettings: () -> Unit = {},
     onOpenTrash: () -> Unit = {},
     onRefreshWidget: () -> Unit = {},
     onSmartReminderEnabledChange: (Boolean) -> Unit = {},
@@ -253,6 +256,8 @@ fun SettingsScreen(
     onSaveMood: (MoodEntity) -> Unit,
     onSetMoodArchived: (MoodEntity, Boolean) -> Unit,
     onDeleteMood: (MoodEntity) -> Unit,
+    onResetMood: (String) -> Unit = {},
+    onResetAllDefaultMoods: () -> Unit = {},
     onAddActivity: (String, String, ActivityCategory) -> Unit,
     onUpdateActivity: (ActivityEntity) -> Unit,
     onSetActivityArchived: (ActivityEntity, Boolean) -> Unit,
@@ -323,6 +328,8 @@ fun SettingsScreen(
 
     var showAddMoodDialog by remember { mutableStateOf(false) }
     var editingMood by remember { mutableStateOf<MoodEntity?>(null) }
+    var showResetAllMoodsDialog by remember { mutableStateOf(false) }
+    var showResetSettingsDialog by remember { mutableStateOf(false) }
 
     var showAddActivityDialog by remember { mutableStateOf(false) }
     var editingActivity by remember { mutableStateOf<ActivityEntity?>(null) }
@@ -1446,6 +1453,24 @@ fun SettingsScreen(
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (DefaultMoods.isModifiedDefault(moodEntity)) {
+                                IconButton(
+                                    onClick = {
+                                        feedback.play(FeedbackEvent.TAP, view)
+                                        onResetMood(moodEntity.key)
+                                        val originalLabel = DefaultMoods.defaultForKey(moodEntity.key)?.label ?: moodEntity.label
+                                        showFeedback("Restored \"$originalLabel\" to default")
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RestartAlt,
+                                        contentDescription = "Reset mood to default",
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                             IconButton(onClick = { editingMood = moodEntity }, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Rounded.Edit, contentDescription = "Edit mood", tint = palette.textSecondary, modifier = Modifier.size(17.dp))
                             }
@@ -1460,6 +1485,25 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    feedback.play(FeedbackEvent.TAP, view)
+                    showResetAllMoodsDialog = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Reset All Moods to Default", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -1719,6 +1763,53 @@ fun SettingsScreen(
             }
         }
 
+        // Reset Preferences Card (never touches App Lock, Custom Moods, Trash, or diary data)
+        GlassCard(shape = RoundedCornerShape(26.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = if (palette.isDark) 0.2f else 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Reset Settings to Default", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                    Text(
+                        text = "Resets theme, reminders, haptics, sound effects, Screen Privacy, and auto-backup toggle only",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    feedback.play(FeedbackEvent.TAP, view)
+                    showResetSettingsDialog = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Reset Settings to Default", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
         Text(
             text = "DailyDiary v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Glass UI · Auto-Backup",
             style = MaterialTheme.typography.labelMedium,
@@ -1731,6 +1822,78 @@ fun SettingsScreen(
                     showWhatsNewDialog = true
                 }
                 .padding(horizontal = 10.dp, vertical = 8.dp)
+        )
+    }
+
+    if (showResetSettingsDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetSettingsDialog = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Reset settings to default?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Theme, appearance mode, smart daily reminder toggle/time, haptics, sound effects, Screen Privacy, and auto-backup toggle will return to their defaults.\n\nApp Lock/PIN, Biometrics, Custom Moods, Trash, and all diary entries & media will stay completely untouched."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetSettingsDialog = false
+                        onResetGeneralSettings()
+                        feedback.play(FeedbackEvent.SAVE_CHIME, view)
+                        showFeedback("Settings reset to default")
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = palette.onAccent
+                    )
+                ) {
+                    Text("Reset Settings")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetSettingsDialog = false }) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            }
+        )
+    }
+
+    if (showResetAllMoodsDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetAllMoodsDialog = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Reset all moods to default?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Restores the 5 built-in moods (Rad, Good, Meh, Bad, Awful) to their original names, colors, icons, and visibility.\n\nYour custom moods and all existing diary entries will not be deleted or changed."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetAllMoodsDialog = false
+                        onResetAllDefaultMoods()
+                        feedback.play(FeedbackEvent.SAVE_CHIME, view)
+                        showFeedback("Built-in moods restored to default")
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = palette.onAccent
+                    )
+                ) {
+                    Text("Reset Moods")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetAllMoodsDialog = false }) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            }
         )
     }
 

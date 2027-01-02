@@ -553,8 +553,8 @@ fun TodayScreen(
             }
         }
 
-        // Edit mode banner
-        AnimatedVisibility(visible = state.editingEntryId != null) {
+        // Edit mode or past-date logging banner
+        AnimatedVisibility(visible = state.editingEntryId != null || state.date != today) {
             GlassPillSurface(
                 shape = RoundedCornerShape(18.dp),
                 accentTint = accent,
@@ -568,7 +568,11 @@ fun TodayScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Editing entry from ${DiaryViewModel.formatTimestamp(state.createdAt)}",
+                        text = if (state.editingEntryId != null) {
+                            "Editing entry from ${DiaryViewModel.formatTimestamp(state.createdAt)}"
+                        } else {
+                            "Writing for ${state.date.format(dateFormatter)}"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = accent,
                         fontWeight = FontWeight.SemiBold,
@@ -584,7 +588,10 @@ fun TodayScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Cancel", color = palette.textPrimary)
+                        Text(
+                            text = if (state.editingEntryId != null) "Cancel" else "Today",
+                            color = palette.textPrimary
+                        )
                     }
                 }
             }

@@ -133,4 +133,56 @@ class PreferencesManagerTest {
         assertTrue(prefs.verifyPin("4321"))
         assertFalse(prefs.verifyPin("1234"))
     }
+
+    @Test
+    fun resetGeneralSettings_resetsGeneralPrefsAndPreservesSecurityAndMetadata() {
+        prefs.themeStyle = AppThemeStyle.AMOLED_DARK
+        prefs.themeMode = ThemeMode.LIGHT
+        prefs.autoBackupEnabled = false
+        prefs.screenPrivacyEnabled = true
+        prefs.hapticsEnabled = false
+        prefs.soundEffectsEnabled = false
+        prefs.reminderEnabled = true
+        prefs.reminderHour = 7
+        prefs.reminderMinute = 30
+        prefs.smartReminderEnabled = true
+        prefs.smartReminderHour = 22
+        prefs.smartReminderMinute = 15
+
+        // Protected security & metadata values that MUST survive reset
+        prefs.setPin("9012")
+        prefs.biometricEnabled = true
+        prefs.lastBackupTimestamp = 1_767_000_000_000L
+        prefs.lastBackupEntryCount = 42
+        prefs.defaultActivitiesSeeded = true
+        prefs.defaultMoodsSeeded = true
+        prefs.lastSeenVersionCode = 19
+
+        prefs.resetGeneralSettings()
+
+        // General settings reset to defaults
+        assertEquals(AppThemeStyle.MATERIAL_YOU, prefs.themeStyle)
+        assertEquals(ThemeMode.SYSTEM, prefs.themeMode)
+        assertTrue(prefs.autoBackupEnabled)
+        assertFalse(prefs.screenPrivacyEnabled)
+        assertTrue(prefs.hapticsEnabled)
+        assertTrue(prefs.soundEffectsEnabled)
+        assertFalse(prefs.reminderEnabled)
+        assertEquals(21, prefs.reminderHour)
+        assertEquals(0, prefs.reminderMinute)
+        assertFalse(prefs.smartReminderEnabled)
+        assertEquals(21, prefs.smartReminderHour)
+        assertEquals(0, prefs.smartReminderMinute)
+
+        // Security & metadata untouched
+        assertTrue(prefs.pinEnabled)
+        assertTrue(prefs.hasPin())
+        assertTrue(prefs.verifyPin("9012"))
+        assertTrue(prefs.biometricEnabled)
+        assertEquals(1_767_000_000_000L, prefs.lastBackupTimestamp)
+        assertEquals(42, prefs.lastBackupEntryCount)
+        assertTrue(prefs.defaultActivitiesSeeded)
+        assertTrue(prefs.defaultMoodsSeeded)
+        assertEquals(19, prefs.lastSeenVersionCode)
+    }
 }
