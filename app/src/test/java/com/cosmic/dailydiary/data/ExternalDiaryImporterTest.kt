@@ -114,7 +114,7 @@ class ExternalDiaryImporterTest {
         try {
             assertEquals(ExternalImportSource.DAY_ONE, staged.preview.detectedSource)
             assertEquals(1, staged.preview.entryCount)
-            assertEquals(3, staged.preview.photoCount) // capped at 3 per entry
+            assertEquals(4, staged.preview.photoCount)
             assertEquals(1, staged.preview.audioCount)
 
             val rec = staged.preview.records.single()
@@ -123,7 +123,7 @@ class ExternalDiaryImporterTest {
             assertFalse(rec.body.contains("dayone-moment://"))
             assertTrue(rec.body.contains("Sunset walk"))
             assertTrue(rec.body.contains("Loved it!"))
-            assertEquals(3, rec.photoRefs.size)
+            assertEquals(4, rec.photoRefs.size)
             assertEquals(14_500L, rec.audioDurationMs)
             assertNotNull(rec.audioRef)
         } finally {
@@ -177,7 +177,7 @@ class ExternalDiaryImporterTest {
         try {
             assertEquals(ExternalImportSource.JOURNEY, staged.preview.detectedSource)
             assertEquals(2, staged.preview.entryCount)
-            assertEquals(3, staged.preview.photoCount) // capped at 3
+            assertEquals(4, staged.preview.photoCount)
 
             val first = staged.preview.records[0]
             assertEquals(5, first.moodLevel)

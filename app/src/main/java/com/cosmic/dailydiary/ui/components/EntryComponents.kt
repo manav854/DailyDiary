@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,15 +16,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -57,6 +62,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +102,7 @@ import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.readableColor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -347,7 +354,9 @@ fun AudioMemoPlayerCard(
                         onValueChangeFinished = {
                             val target = scrubPositionMs.coerceIn(0L, effectiveDuration)
                             positionMs = target
-                            runCatching { mediaPlayer?.seekTo(target.toInt()) }
+                            runCatching {
+                                mediaPlayer?.seekTo(target.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+                            }
                             isUserScrubbing = false
                         },
                         valueRange = 0f..effectiveDuration.toFloat(),
@@ -403,10 +412,28 @@ fun PhotoViewerDialog(
     fileName: String,
     onDismiss: () -> Unit
 ) {
+    PhotoViewerDialog(
+        photoFiles = listOf(fileName),
+        initialIndex = 0,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun PhotoViewerDialog(
+    photoFiles: List<String>,
+    initialIndex: Int = 0,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = fileName) {
-        value = PhotoStorageManager.loadBitmap(context, fileName, maxSizePx = 1600)
+    val scope = rememberCoroutineScope()
+    val safeFiles = remember(photoFiles) { photoFiles.filter { it.isNotBlank() } }
+    if (safeFiles.isEmpty()) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
     }
+    val startPage = initialIndex.coerceIn(0, safeFiles.lastIndex)
+    val pagerState = rememberPagerState(initialPage = startPage, pageCount = { safeFiles.size })
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -415,24 +442,100 @@ fun PhotoViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
-                .clickable(onClick = onDismiss),
+                .background(Color.Black.copy(alpha = 0.94f)),
             contentAlignment = Alignment.Center
         ) {
-            val loaded = bitmap
-            if (loaded != null) {
-                Image(
-                    bitmap = loaded,
-                    contentDescription = "Attached photo",
-                    contentScale = ContentScale.Fit,
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val fileName = safeFiles[page]
+                val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = fileName) {
+                    value = PhotoStorageManager.loadBitmap(context, fileName, maxSizePx = 1600)
+                }
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                )
-            } else {
-                Text("Photo unavailable", color = Color.White)
+                        .fillMaxSize()
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val loaded = bitmap
+                    if (loaded != null) {
+                        Image(
+                            bitmap = loaded,
+                            contentDescription = "Attached photo ${page + 1} of ${safeFiles.size}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 72.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                        )
+                    } else {
+                        Text("Photo unavailable", color = Color.White)
+                    }
+                }
             }
+
+            if (safeFiles.size > 1) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(24.dp)
+                ) {
+                    Text(
+                        text = "${pagerState.currentPage + 1} / ${safeFiles.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+
+                if (pagerState.currentPage > 0) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 12.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.18f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronLeft,
+                            contentDescription = "Previous photo",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                if (pagerState.currentPage < safeFiles.lastIndex) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(safeFiles.lastIndex))
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 12.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.18f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Next photo",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
@@ -470,7 +573,7 @@ fun EntryCard(
     val palette = LocalDiaryPalette.current
     val accent = LocalAccentColor.current
     var confirmDelete by remember { mutableStateOf(false) }
-    var viewingPhoto by remember { mutableStateOf<String?>(null) }
+    var viewingPhotoIndex by remember { mutableStateOf<Int?>(null) }
 
     val displayMoodLabel = customMood?.label ?: mood.label
     val displayMoodTag = customMood?.cosmicTag?.takeIf { it.isNotBlank() } ?: mood.cosmicTag
@@ -624,18 +727,47 @@ fun EntryCard(
         }
 
         if (entry.photoPaths.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                entry.photoPaths.forEach { fileName ->
-                    LocalPhotoThumbnail(
-                        fileName = fileName,
-                        size = 76.dp,
-                        onClick = { viewingPhoto = fileName }
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (entry.photoPaths.size > 1) {
+                    Surface(
+                        color = palette.glassChipFill,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(0.5.dp, palette.borderSubtle)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "${entry.photoPaths.size} photos",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(
+                        items = entry.photoPaths,
+                        key = { index, fileName -> "${index}_$fileName" }
+                    ) { index, fileName ->
+                        LocalPhotoThumbnail(
+                            fileName = fileName,
+                            size = 76.dp,
+                            onClick = { viewingPhotoIndex = index }
+                        )
+                    }
                 }
             }
         }
@@ -694,8 +826,12 @@ fun EntryCard(
         }
     }
 
-    viewingPhoto?.let { file ->
-        PhotoViewerDialog(fileName = file, onDismiss = { viewingPhoto = null })
+    viewingPhotoIndex?.let { index ->
+        PhotoViewerDialog(
+            photoFiles = entry.photoPaths,
+            initialIndex = index,
+            onDismiss = { viewingPhotoIndex = null }
+        )
     }
 
     if (confirmDelete) {
@@ -1119,7 +1255,7 @@ fun EntryDetailDialog(
 ) {
     val palette = LocalDiaryPalette.current
     val accent = LocalAccentColor.current
-    var viewingPhoto by remember { mutableStateOf<String?>(null) }
+    var viewingPhotoIndex by remember { mutableStateOf<Int?>(null) }
 
     val mood = entry.mood
     val customMood = moodMap[entry.customMoodKey]
@@ -1262,18 +1398,47 @@ fun EntryDetailDialog(
                     }
                 }
                 if (entry.photoPaths.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        entry.photoPaths.forEach { fileName ->
-                            LocalPhotoThumbnail(
-                                fileName = fileName,
-                                size = 76.dp,
-                                onClick = { viewingPhoto = fileName }
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (entry.photoPaths.size > 1) {
+                            Surface(
+                                color = palette.glassChipFill,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(0.5.dp, palette.borderSubtle)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Image,
+                                        contentDescription = null,
+                                        tint = palette.textSecondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "${entry.photoPaths.size} photos",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(
+                                items = entry.photoPaths,
+                                key = { index, fileName -> "${index}_$fileName" }
+                            ) { index, fileName ->
+                                LocalPhotoThumbnail(
+                                    fileName = fileName,
+                                    size = 76.dp,
+                                    onClick = { viewingPhotoIndex = index }
+                                )
+                            }
                         }
                     }
                 }
@@ -1307,7 +1472,11 @@ fun EntryDetailDialog(
         }
     )
 
-    viewingPhoto?.let { file ->
-        PhotoViewerDialog(fileName = file, onDismiss = { viewingPhoto = null })
+    viewingPhotoIndex?.let { index ->
+        PhotoViewerDialog(
+            photoFiles = entry.photoPaths,
+            initialIndex = index,
+            onDismiss = { viewingPhotoIndex = null }
+        )
     }
 }

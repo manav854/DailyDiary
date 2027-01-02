@@ -3,7 +3,6 @@ package com.cosmic.dailydiary.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -93,7 +93,7 @@ fun TrashScreen(
 
     var pendingPermanentDelete by remember { mutableStateOf<DiaryEntry?>(null) }
     var confirmEmptyTrash by remember { mutableStateOf(false) }
-    var viewingPhoto by remember { mutableStateOf<String?>(null) }
+    var viewingPhotoState by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
 
     LazyColumn(
         modifier = modifier
@@ -298,17 +298,18 @@ fun TrashScreen(
                     }
 
                     if (entry.photoPaths.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            entry.photoPaths.forEach { photo ->
+                            itemsIndexed(
+                                items = entry.photoPaths,
+                                key = { index, photo -> "${index}_$photo" }
+                            ) { index, photo ->
                                 LocalPhotoThumbnail(
                                     fileName = photo,
                                     size = 56.dp,
-                                    onClick = { viewingPhoto = photo }
+                                    onClick = { viewingPhotoState = entry.photoPaths to index }
                                 )
                             }
                         }
@@ -386,8 +387,12 @@ fun TrashScreen(
         }
     }
 
-    viewingPhoto?.let { file ->
-        PhotoViewerDialog(fileName = file, onDismiss = { viewingPhoto = null })
+    viewingPhotoState?.let { (files, initialIdx) ->
+        PhotoViewerDialog(
+            photoFiles = files,
+            initialIndex = initialIdx,
+            onDismiss = { viewingPhotoState = null }
+        )
     }
 
     pendingPermanentDelete?.let { target ->

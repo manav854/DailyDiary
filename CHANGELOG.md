@@ -3,6 +3,20 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.10.0] - 2027-01-02
+
+### New Features
+- **Camera Capture ("Take Photo")**: Tap **Photos** in the editor to choose between **Take Photo (Camera)** and **Choose from Gallery**, powered by Android's system camera intent with zero camera permission required.
+- **Unlimited Photos per Entry**: Removed the 3-photo limit across the editor, entry cards, and third-party app importers. Pick multiple photos at once and append more anytime.
+- **Swipeable Multi-Photo Viewer**: Browse attached photos in smooth horizontally scrollable `LazyRow` strips with compact count pills and swipe/arrow navigation in full-screen view.
+- **Unlimited Voice Memo Duration**: Removed the 2-minute auto-stop cap in `AudioMemoManager` and the editor timer, with `H:MM:SS` duration display for recordings of 60 minutes or longer.
+
+### Improvements
+- **Collapsed Activities Picker by Default**: The **"What filled your day?"** section and every activity group now start collapsed when opening the editor or switching entries, with smooth expand/collapse animations, rotating chevrons, tap haptics/sound, and compact selected badges & chip previews when collapsed.
+- **Keep Screen Awake While Recording**: Automatically keeps the screen on while recording a voice memo and releases it immediately on Stop, Cancel, or leaving the screen.
+- **Raised Streaming Backup Limits**: Increased per-file and archive streaming bounds for `.zip` and encrypted `.ddbackup` backups so large photo collections and long voice memos back up and restore reliably without running out of memory.
+- **Safe Camera Temp Cleanup**: Temporary camera capture files inside `cacheDir/camera/` are always deleted on success, cancel, failure, and app startup.
+
 ## [v1.9.0] - 2027-01-02
 
 ### New Features

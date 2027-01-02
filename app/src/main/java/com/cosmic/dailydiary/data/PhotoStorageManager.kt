@@ -16,9 +16,9 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 object PhotoStorageManager {
-    const val MAX_PHOTOS_PER_ENTRY = MediaFileUtils.MAX_PHOTOS_PER_ENTRY
     private const val PHOTOS_DIR = MediaFileUtils.PHOTOS_SUBDIR
     private const val LEGACY_PHOTOS_DIR = MediaFileUtils.LEGACY_PHOTOS_SUBDIR
+    private const val CAMERA_CACHE_DIR = "camera"
     private const val MAX_DIMENSION_PX = 1600
     private const val JPEG_QUALITY = 80
     private const val THUMB_CACHE_MAX_ITEMS = 48
@@ -31,6 +31,48 @@ object PhotoStorageManager {
             dir.mkdirs()
         }
         return dir
+    }
+
+    fun getCameraCacheDir(context: Context): File {
+        val dir = File(context.applicationContext.cacheDir, CAMERA_CACHE_DIR)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir
+    }
+
+    fun createCameraCaptureFile(context: Context): File {
+        val dir = getCameraCacheDir(context)
+        val fileName = "capture_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
+        return File(dir, fileName)
+    }
+
+    fun createCameraCaptureTarget(context: Context): Pair<File, Uri> {
+        val appContext = context.applicationContext
+        val file = createCameraCaptureFile(appContext)
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            file
+        )
+        return file to uri
+    }
+
+    fun deleteTempFile(file: File?): Boolean {
+        if (file == null) return false
+        return runCatching { file.exists() && file.delete() }.getOrDefault(false)
+    }
+
+    fun cleanupCameraCache(context: Context): Int {
+        val dir = File(context.applicationContext.cacheDir, CAMERA_CACHE_DIR)
+        if (!dir.isDirectory) return 0
+        var deleted = 0
+        dir.listFiles()?.forEach { child ->
+            if (child.isFile && runCatching { child.delete() }.getOrDefault(false)) {
+                deleted++
+            }
+        }
+        return deleted
     }
 
     fun getLegacyPhotosDir(context: Context): File =

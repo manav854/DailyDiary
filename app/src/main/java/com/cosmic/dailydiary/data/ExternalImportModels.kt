@@ -83,9 +83,7 @@ data class ImportedDiaryRecord(
             prompt = "",
             note = noteText,
             createdAt = createdAt,
-            photoPathsCsv = MediaFileUtils.formatCsvFileNames(
-                photoPaths.take(MediaFileUtils.MAX_PHOTOS_PER_ENTRY)
-            ),
+            photoPathsCsv = MediaFileUtils.formatCsvFileNames(photoPaths),
             customMoodKey = Mood.fromLevel(moodLevel.coerceIn(1, 5)).name,
             templateId = "",
             tagsCsv = TagUtils.formatTagsCsv(mergedTags),

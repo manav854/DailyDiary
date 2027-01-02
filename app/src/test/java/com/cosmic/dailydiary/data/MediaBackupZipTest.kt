@@ -223,4 +223,101 @@ class MediaBackupZipTest {
             targetAudioDir = tempFolder.newFolder("miss_audio")
         )
     }
+
+    @Test
+    fun writeAndImportBackupZipAndEncrypted_roundTripsSixPhotosAndLargeAudioMemo() {
+        val srcPhotos = tempFolder.newFolder("multi_src_photos")
+        val srcAudio = tempFolder.newFolder("multi_src_audio")
+
+        val photoNames = (1..6).map { "photo_$it.jpg" }
+        val photoBytesByName = photoNames.associateWith { name ->
+            ByteArray(4096) { i -> ((name.hashCode() + i) and 0xFF).toByte() }
+        }
+        photoBytesByName.forEach { (name, bytes) ->
+            File(srcPhotos, name).writeBytes(bytes)
+        }
+
+        // 4 MB deterministic audio payload verifies chunked streaming across buffer boundaries
+        val audioBytes = ByteArray(4 * 1024 * 1024) { i -> ((i * 31 + 7) and 0xFF).toByte() }
+        File(srcAudio, "long_memo.m4a").writeBytes(audioBytes)
+
+        val entries = listOf(
+            DiaryEntry(
+                id = 42L,
+                date = "2027-01-02",
+                moodLevel = 4,
+                activitiesCsv = "MUSIC,EXERCISE",
+                prompt = "Long session",
+                note = "Six photos and a long voice memo",
+                createdAt = 1_800_100_000_000L,
+                photoPathsCsv = photoNames.joinToString(","),
+                tagsCsv = "audio,photos",
+                audioMemoPath = "long_memo.m4a",
+                audioDurationMs = 7_509_000L
+            )
+        )
+        val json = BackupManager.exportToJson(entries = entries, activities = emptyList(), exportedAt = 99999L)
+
+        // 1. Plain ZIP round-trip
+        val zipFile = File(tempFolder.root, "multi_media.zip")
+        zipFile.outputStream().use { out ->
+            BackupManager.writeBackupZip(
+                json = json,
+                photoSearchDirs = listOf(srcPhotos),
+                audioDir = srcAudio,
+                referencedPhotos = photoNames.toSet(),
+                referencedAudio = setOf("long_memo.m4a"),
+                outputStream = out
+            )
+        }
+
+        val dstPhotosZip = tempFolder.newFolder("multi_dst_photos_zip")
+        val dstAudioZip = tempFolder.newFolder("multi_dst_audio_zip")
+        val restoredZip = zipFile.inputStream().use { input ->
+            BackupManager.importBackupFromStream(
+                inputStream = input,
+                targetPhotosDir = dstPhotosZip,
+                targetAudioDir = dstAudioZip,
+                stagingParentDir = tempFolder.newFolder("multi_stage_zip")
+            )
+        }
+        assertEquals(6, restoredZip.restoredPhotoCount)
+        assertEquals(1, restoredZip.restoredAudioCount)
+        assertEquals(photoNames, restoredZip.payload.entries.single().photoPaths)
+        assertEquals(7_509_000L, restoredZip.payload.entries.single().audioDurationMs)
+        photoBytesByName.forEach { (name, expected) ->
+            assertArrayEquals(expected, File(dstPhotosZip, name).readBytes())
+        }
+        assertArrayEquals(audioBytes, File(dstAudioZip, "long_memo.m4a").readBytes())
+
+        // 2. Encrypted .ddbackup round-trip
+        val encFile = File(tempFolder.root, "multi_media.ddbackup")
+        zipFile.inputStream().use { plainIn ->
+            encFile.outputStream().use { encOut ->
+                BackupCrypto.encryptStream(
+                    plainInput = plainIn,
+                    encryptedOutput = encOut,
+                    passphrase = "strong-test-passphrase",
+                    iterations = 10_000
+                )
+            }
+        }
+        val dstPhotosEnc = tempFolder.newFolder("multi_dst_photos_enc")
+        val dstAudioEnc = tempFolder.newFolder("multi_dst_audio_enc")
+        val restoredEnc = encFile.inputStream().use { input ->
+            BackupManager.importBackupFromStream(
+                inputStream = input,
+                targetPhotosDir = dstPhotosEnc,
+                targetAudioDir = dstAudioEnc,
+                stagingParentDir = tempFolder.newFolder("multi_stage_enc"),
+                passphrase = "strong-test-passphrase"
+            )
+        }
+        assertEquals(6, restoredEnc.restoredPhotoCount)
+        assertEquals(1, restoredEnc.restoredAudioCount)
+        photoBytesByName.forEach { (name, expected) ->
+            assertArrayEquals(expected, File(dstPhotosEnc, name).readBytes())
+        }
+        assertArrayEquals(audioBytes, File(dstAudioEnc, "long_memo.m4a").readBytes())
+    }
 }

@@ -30,20 +30,22 @@ class MediaFileUtilsTest {
     }
 
     @Test
-    fun mergeAttachedPhotos_enforcesMaxThreeDeduplicatesAndSanitizes() {
+    fun mergeAttachedPhotos_allowsUnlimitedAppendingDeduplicatesAndSanitizes() {
         val (merged, added) = MediaFileUtils.mergeAttachedPhotos(
             existing = listOf("p1.jpg"),
-            incoming = listOf("p1.jpg", "../evil.jpg", "p2.jpg", "p3.jpg", "p4.jpg")
+            incoming = listOf("p1.jpg", "../evil.jpg", "p2.jpg", "p3.jpg", "p4.jpg", "p5.jpg")
         )
-        assertEquals(listOf("p1.jpg", "p2.jpg", "p3.jpg"), merged)
-        assertEquals(2, added)
+        assertEquals(listOf("p1.jpg", "p2.jpg", "p3.jpg", "p4.jpg", "p5.jpg"), merged)
+        assertEquals(4, added)
 
-        val (full, addedWhenFull) = MediaFileUtils.mergeAttachedPhotos(
-            existing = listOf("p1.jpg", "p2.jpg", "p3.jpg"),
-            incoming = listOf("p4.jpg")
+        val extraBatch = (6..15).map { "p$it.jpg" }
+        val (expanded, addedExtra) = MediaFileUtils.mergeAttachedPhotos(
+            existing = merged,
+            incoming = extraBatch + listOf("p3.jpg", "dir/bad.jpg")
         )
-        assertEquals(listOf("p1.jpg", "p2.jpg", "p3.jpg"), full)
-        assertEquals(0, addedWhenFull)
+        assertEquals(15, expanded.size)
+        assertEquals((1..15).map { "p$it.jpg" }, expanded)
+        assertEquals(10, addedExtra)
     }
 
     @Test
@@ -76,6 +78,17 @@ class MediaFileUtilsTest {
     }
 
     @Test
+    fun deleteTempFile_removesExistingFileAndHandlesMissingOrNullSafely() {
+        val cameraDir = tempFolder.newFolder("camera_cache")
+        val captureFile = File(cameraDir, "capture_1.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        assertTrue(PhotoStorageManager.deleteTempFile(captureFile))
+        assertTrue(!captureFile.exists())
+        assertTrue(!PhotoStorageManager.deleteTempFile(captureFile))
+        assertTrue(!PhotoStorageManager.deleteTempFile(null))
+    }
+
+    @Test
     fun appendDictatedText_handlesSpacingCleanly() {
         assertEquals("Hello world", MediaFileUtils.appendDictatedText("", "Hello world"))
         assertEquals("Hello world", MediaFileUtils.appendDictatedText("   ", "  Hello world  "))
@@ -85,12 +98,15 @@ class MediaFileUtilsTest {
     }
 
     @Test
-    fun formatDurationMs_formatsMinutesAndSeconds() {
+    fun formatDurationMs_formatsMinutesSecondsAndHours() {
         assertEquals("0:00", MediaFileUtils.formatDurationMs(-50L))
         assertEquals("0:00", MediaFileUtils.formatDurationMs(0L))
         assertEquals("0:01", MediaFileUtils.formatDurationMs(1_000L))
         assertEquals("0:08", MediaFileUtils.formatDurationMs(7_600L))
         assertEquals("1:05", MediaFileUtils.formatDurationMs(65_000L))
         assertEquals("2:00", MediaFileUtils.formatDurationMs(120_000L))
+        assertEquals("59:59", MediaFileUtils.formatDurationMs(3_599_000L))
+        assertEquals("1:00:00", MediaFileUtils.formatDurationMs(3_600_000L))
+        assertEquals("2:05:09", MediaFileUtils.formatDurationMs(7_509_000L))
     }
 }

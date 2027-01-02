@@ -31,9 +31,9 @@ object ExternalDiaryImporter {
     private const val STAGING_PARENT_DIR = "external_import_staging"
     private const val STAGING_RETENTION_MS = 3_600_000L
     private const val MAX_TEXT_BYTES = 50_000_000L
-    private const val MAX_MEDIA_BYTES = 50_000_000L
-    private const val MAX_ZIP_TOTAL_BYTES = 300_000_000L
-    private const val MAX_ZIP_ENTRIES = 5_000
+    private const val MAX_MEDIA_BYTES = 512_000_000L
+    private const val MAX_ZIP_TOTAL_BYTES = 2_000_000_000L
+    private const val MAX_ZIP_ENTRIES = 50_000
     private const val IO_BUFFER_BYTES = 16 * 1024
     private const val BLANK_DEDUP_WINDOW_MS = 60_000L
     private const val UTF8_BOM = '\uFEFF'
@@ -295,7 +295,6 @@ object ExternalDiaryImporter {
                     val file = photoLookup[key] ?: return@filter false
                     seenPaths.add(file.canonicalPath)
                 }
-                .take(MediaFileUtils.MAX_PHOTOS_PER_ENTRY)
             val resolvedAudio = rec.audioRef?.let { ref -> resolveMediaKey(ref, audioLookup) }
             rec.copy(photoRefs = resolvedPhotos, audioRef = resolvedAudio)
         }
@@ -1134,7 +1133,7 @@ object ExternalDiaryImporter {
         val sortedDates = records.map { it.date }.sorted()
         val duplicateIndices = findDuplicateIndices(records, existingEntries)
         val photoCount = records.sumOf { rec ->
-            rec.photoRefs.count { it in availablePhotos }.coerceAtMost(MediaFileUtils.MAX_PHOTOS_PER_ENTRY)
+            rec.photoRefs.count { it in availablePhotos }
         }
         val audioCount = records.count { rec ->
             rec.audioRef != null && rec.audioRef in availableAudio

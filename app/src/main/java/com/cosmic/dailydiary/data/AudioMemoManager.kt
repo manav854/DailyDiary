@@ -22,7 +22,6 @@ data class RecordedAudioMemo(
  * duration inspection, deletion, and single-active-playback coordination.
  */
 object AudioMemoManager {
-    const val MAX_DURATION_MS = MediaFileUtils.MAX_AUDIO_DURATION_MS
     private const val AUDIO_DIR = MediaFileUtils.AUDIO_SUBDIR
     private const val SAMPLE_RATE_HZ = 44_100
     private const val BIT_RATE_BPS = 96_000
@@ -130,7 +129,7 @@ object AudioMemoManager {
         private var currentFileName: String? = null
         private var startedAtMs: Long = 0L
 
-        fun start(onMaxDurationReached: () -> Unit = {}): Result<String> = runCatching {
+        fun start(): Result<String> = runCatching {
             cancel()
             val dir = getAudioDir(context)
             val fileName = "memo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.m4a"
@@ -150,13 +149,7 @@ object AudioMemoManager {
                 mr.setAudioSamplingRate(SAMPLE_RATE_HZ)
                 mr.setAudioEncodingBitRate(BIT_RATE_BPS)
                 mr.setAudioChannels(1)
-                mr.setMaxDuration(MAX_DURATION_MS.toInt())
                 mr.setOutputFile(dest.absolutePath)
-                mr.setOnInfoListener { _, what, _ ->
-                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
-                        onMaxDurationReached()
-                    }
-                }
                 mr.prepare()
                 mr.start()
             } catch (e: Exception) {

@@ -23,8 +23,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,6 +51,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,8 +70,9 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Stop
@@ -95,6 +100,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +119,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -131,6 +138,7 @@ import com.cosmic.dailydiary.data.OnThisDayMemory
 import com.cosmic.dailydiary.data.PhotoStorageManager
 import com.cosmic.dailydiary.data.TagUtils
 import com.cosmic.dailydiary.data.WritingTemplate
+import com.cosmic.dailydiary.ui.ActivityPickerExpansionState
 import com.cosmic.dailydiary.ui.BackupStatus
 import com.cosmic.dailydiary.ui.ComposerState
 import com.cosmic.dailydiary.ui.DiaryViewModel
@@ -156,6 +164,7 @@ import com.cosmic.dailydiary.ui.theme.readableColor
 import com.cosmic.dailydiary.ui.theme.readableOnTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -211,8 +220,10 @@ fun TodayScreen(
     val currentHour = rememberCurrentHour()
 
     var showAddActivityDialog by remember { mutableStateOf(false) }
+    var showPhotoSourceDialog by remember { mutableStateOf(false) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingTemplate by remember { mutableStateOf<WritingTemplate?>(null) }
-    var viewingPhoto by remember { mutableStateOf<String?>(null) }
+    var viewingPhotoIndex by remember { mutableStateOf<Int?>(null) }
     var viewingMemory by remember { mutableStateOf<OnThisDayMemory?>(null) }
     var memoryIndex by remember { mutableIntStateOf(0) }
     var showTagInput by remember { mutableStateOf(false) }
@@ -224,7 +235,7 @@ fun TodayScreen(
     var isStartingRecording by remember { mutableStateOf(false) }
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     var recordingStartedAtMs by remember { mutableLongStateOf(0L) }
-    var collapsedCategories by remember { mutableStateOf<Set<ActivityCategory>>(emptySet()) }
+    var activityPickerState by remember { mutableStateOf(ActivityPickerExpansionState()) }
     var shuffleRotationTarget by remember { mutableFloatStateOf(0f) }
     val shuffleRotation by animateFloatAsState(
         targetValue = shuffleRotationTarget,
@@ -271,16 +282,7 @@ fun TodayScreen(
                 if (guardDelayMs > 0L) {
                     delay(guardDelayMs)
                 }
-                memoRecorder.start(
-                    onMaxDurationReached = {
-                        view.post {
-                            if (isRecordingAudio) {
-                                finishAudioRecording(discard = false)
-                                mediaError = "Reached max memo length (${MediaFileUtils.formatDurationMs(AudioMemoManager.MAX_DURATION_MS)})"
-                            }
-                        }
-                    }
-                ).onSuccess {
+                memoRecorder.start().onSuccess {
                     recordingStartedAtMs = System.currentTimeMillis()
                     recordingElapsedMs = 0L
                     isRecordingAudio = true
@@ -292,6 +294,14 @@ fun TodayScreen(
             } finally {
                 isStartingRecording = false
             }
+        }
+    }
+
+    // Keep the screen awake strictly while actively recording long voice memos
+    DisposableEffect(isRecordingAudio, view) {
+        view.keepScreenOn = isRecordingAudio
+        onDispose {
+            view.keepScreenOn = false
         }
     }
 
@@ -313,12 +323,7 @@ fun TodayScreen(
 
     LaunchedEffect(isRecordingAudio, recordingStartedAtMs) {
         while (isRecordingAudio) {
-            val elapsed = (System.currentTimeMillis() - recordingStartedAtMs).coerceAtLeast(0L)
-            recordingElapsedMs = elapsed
-            if (elapsed >= AudioMemoManager.MAX_DURATION_MS) {
-                finishAudioRecording(discard = false)
-                break
-            }
+            recordingElapsedMs = (System.currentTimeMillis() - recordingStartedAtMs).coerceAtLeast(0L)
             delay(200L)
         }
     }
@@ -348,37 +353,78 @@ fun TodayScreen(
         }
     }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(
-            maxItems = PhotoStorageManager.MAX_PHOTOS_PER_ENTRY
-        )
-    ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        val remaining = (PhotoStorageManager.MAX_PHOTOS_PER_ENTRY - state.attachedPhotos.size).coerceAtLeast(0)
-        if (remaining == 0) {
-            photoError = "Maximum ${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos per entry"
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingCameraPath
+        pendingCameraPath = null
+        val tempFile = path?.let { File(it) }
+        if (!success || tempFile == null) {
+            PhotoStorageManager.deleteTempFile(tempFile)
             return@rememberLauncherForActivityResult
         }
-        val toProcess = uris.take(remaining)
-        val skipped = uris.size - toProcess.size
+        scope.launch {
+            isSavingPhotos = true
+            try {
+                PhotoStorageManager.saveCompressedPhotoFromFile(context, tempFile)
+                    .onSuccess { savedName ->
+                        photoError = null
+                        onAddPhoto(savedName)
+                        feedback.play(FeedbackEvent.SAVE_CHIME, view)
+                    }
+                    .onFailure { err ->
+                        feedback.play(FeedbackEvent.ERROR, view)
+                        photoError = err.localizedMessage ?: "Could not save captured photo"
+                    }
+            } finally {
+                PhotoStorageManager.deleteTempFile(tempFile)
+                isSavingPhotos = false
+            }
+        }
+    }
+
+    fun launchCameraCapture() {
+        photoError = null
+        val target = runCatching {
+            PhotoStorageManager.createCameraCaptureTarget(context)
+        }.getOrElse { err ->
+            feedback.play(FeedbackEvent.ERROR, view)
+            photoError = err.localizedMessage ?: "Could not prepare camera capture."
+            return
+        }
+        val (tempFile, tempUri) = target
+        pendingCameraPath = tempFile.absolutePath
+        runCatching {
+            cameraCaptureLauncher.launch(tempUri)
+        }.onFailure {
+            pendingCameraPath = null
+            PhotoStorageManager.deleteTempFile(tempFile)
+            feedback.play(FeedbackEvent.ERROR, view)
+            photoError = "No camera app available on this device."
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             isSavingPhotos = true
             try {
                 val savedNames = mutableListOf<String>()
                 var lastErr: String? = null
-                toProcess.forEach { uri ->
+                uris.forEach { uri ->
                     PhotoStorageManager.saveCompressedPhoto(context, uri)
                         .onSuccess { savedNames.add(it) }
                         .onFailure { err -> lastErr = err.localizedMessage ?: "Could not attach photo" }
                 }
                 if (savedNames.isNotEmpty()) {
                     onAddPhotos(savedNames)
+                    feedback.play(FeedbackEvent.SAVE_CHIME, view)
+                } else if (lastErr != null) {
+                    feedback.play(FeedbackEvent.ERROR, view)
                 }
-                photoError = when {
-                    lastErr != null -> lastErr
-                    skipped > 0 -> "Maximum ${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos per entry — added ${savedNames.size}"
-                    else -> null
-                }
+                photoError = lastErr
             } finally {
                 isSavingPhotos = false
             }
@@ -408,6 +454,7 @@ fun TodayScreen(
     }
 
     LaunchedEffect(state.editingEntryId) {
+        activityPickerState = activityPickerState.resetCollapsed()
         if (state.editingEntryId != null) {
             scrollState.animateScrollTo(0)
         }
@@ -988,7 +1035,7 @@ fun TodayScreen(
                 if (state.attachedPhotos.isNotEmpty() || state.audioMemoPath.isNotEmpty()) {
                     val summaryText = buildList {
                         if (state.attachedPhotos.isNotEmpty()) {
-                            add("${state.attachedPhotos.size}/${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos")
+                            add("${state.attachedPhotos.size} ${if (state.attachedPhotos.size == 1) "photo" else "photos"}")
                         }
                         if (state.audioMemoPath.isNotEmpty()) {
                             add("1 memo")
@@ -1273,7 +1320,7 @@ fun TodayScreen(
                 )
             }
 
-            // Cohesive Bento media toolbar: Photos (max 3), Voice-to-Text Dictation, Audio Memo
+            // Cohesive Bento media toolbar: Photos (Camera or Gallery, unlimited), Dictation, Audio Memo
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1284,18 +1331,9 @@ fun TodayScreen(
                 GlassPillSurface(
                     onClick = {
                         if (isSavingPhotos) return@GlassPillSurface
-                        if (state.attachedPhotos.size >= PhotoStorageManager.MAX_PHOTOS_PER_ENTRY) {
-                            photoError = "Maximum ${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY} photos per entry"
-                        } else {
-                            photoError = null
-                            runCatching {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }.onFailure {
-                                photoError = "Photo picker unavailable on this device"
-                            }
-                        }
+                        feedback.play(FeedbackEvent.TAP, view)
+                        photoError = null
+                        showPhotoSourceDialog = true
                     }
                 ) {
                     Row(
@@ -1305,7 +1343,7 @@ fun TodayScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = "Attach photos",
+                            contentDescription = "Add photos",
                             tint = accent,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1313,7 +1351,7 @@ fun TodayScreen(
                             text = when {
                                 isSavingPhotos -> "Saving…"
                                 state.attachedPhotos.isEmpty() -> "Photos"
-                                else -> "Photos ${state.attachedPhotos.size}/${PhotoStorageManager.MAX_PHOTOS_PER_ENTRY}"
+                                else -> "Photos (${state.attachedPhotos.size})"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = palette.textPrimary,
@@ -1445,7 +1483,7 @@ fun TodayScreen(
                                     .background(recColor)
                             )
                             Text(
-                                text = "Recording · ${MediaFileUtils.formatDurationMs(recordingElapsedMs)} / ${MediaFileUtils.formatDurationMs(AudioMemoManager.MAX_DURATION_MS)}",
+                                text = "Recording · ${MediaFileUtils.formatDurationMs(recordingElapsedMs)}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold
@@ -1478,17 +1516,18 @@ fun TodayScreen(
             }
 
             if (state.attachedPhotos.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    state.attachedPhotos.forEach { fileName ->
+                    itemsIndexed(
+                        items = state.attachedPhotos,
+                        key = { index, fileName -> "${index}_$fileName" }
+                    ) { index, fileName ->
                         LocalPhotoThumbnail(
                             fileName = fileName,
                             size = 76.dp,
-                            onClick = { viewingPhoto = fileName },
+                            onClick = { viewingPhotoIndex = index },
                             onRemove = { onRemovePhoto(fileName) }
                         )
                     }
@@ -1496,10 +1535,30 @@ fun TodayScreen(
             }
         }
 
-        // Collapsible Grouped Activities Bento Card
+        // Collapsible Grouped Activities Bento Card (section and groups start collapsed by default)
+        val selectedActivitiesPreview = remember(state.selectedActivityKeys, activityMap) {
+            state.selectedActivityKeys.map { key ->
+                val act = activityMap[key]
+                val emoji = act?.emoji ?: "⭐"
+                val label = act?.label ?: key.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+                key to "$emoji $label"
+            }
+        }
+        val sectionChevronRotation by animateFloatAsState(
+            targetValue = if (activityPickerState.isSectionExpanded) 180f else 0f,
+            animationSpec = tween(durationMillis = 220),
+            label = "activitiesSectionChevron"
+        )
         GlassCard(shape = RoundedCornerShape(26.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        feedback.play(FeedbackEvent.TAP, view)
+                        activityPickerState = activityPickerState.toggleSection()
+                    }
+                    .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1512,124 +1571,262 @@ fun TodayScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (state.selectedActivityKeys.isEmpty()) {
-                            "Tap group headers to fold or expand"
-                        } else {
-                            "${state.selectedActivityKeys.size} selected"
+                        text = when {
+                            activityPickerState.isSectionExpanded -> "Tap group headers to expand"
+                            state.selectedActivityKeys.isEmpty() -> "Tap to pick activities"
+                            else -> "Tap to edit selected activities"
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.selectedActivityKeys.isEmpty()) palette.textMuted else accent,
+                        color = palette.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                GlassPillSurface(
-                    accentTint = accent,
-                    onClick = { showAddActivityDialog = true }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add custom activity",
-                            tint = accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Custom",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accent
-                        )
+                    if (state.selectedActivityKeys.isNotEmpty()) {
+                        Surface(
+                            color = accent.copy(alpha = if (palette.isDark) 0.22f else 0.14f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "${state.selectedActivityKeys.size} selected",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (activityPickerState.isSectionExpanded) {
+                            "Collapse activities"
+                        } else {
+                            "Expand activities"
+                        },
+                        tint = palette.textMuted,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(sectionChevronRotation)
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !activityPickerState.isSectionExpanded && selectedActivitiesPreview.isNotEmpty(),
+                enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(140))
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    selectedActivitiesPreview.forEach { (_, chipText) ->
+                        Surface(
+                            color = accent.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.75.dp, accent.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = chipText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            groupedActivities.forEach { (category, categoryItems) ->
-                val isCollapsed = category in collapsedCategories
-                val selectedInGroup = categoryItems.count { it.key in state.selectedActivityKeys }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            AnimatedVisibility(
+                visible = activityPickerState.isSectionExpanded,
+                enter = expandVertically(animationSpec = tween(240)) + fadeIn(animationSpec = tween(200)),
+                exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(150))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                collapsedCategories = if (isCollapsed) {
-                                    collapsedCategories - category
-                                } else {
-                                    collapsedCategories + category
-                                }
-                            }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Text(
+                            text = "GROUPS",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textMuted,
+                            fontWeight = FontWeight.Bold
+                        )
+                        GlassPillSurface(
+                            accentTint = accent,
+                            onClick = {
+                                feedback.play(FeedbackEvent.TAP, view)
+                                showAddActivityDialog = true
+                            }
                         ) {
-                            Text(
-                                text = "${category.emoji}  ${category.label.uppercase()}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.textMuted
-                            )
-                            if (selectedInGroup > 0) {
-                                Surface(
-                                    color = accent.copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(50)
-                                ) {
-                                    Text(
-                                        text = "$selectedInGroup",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = accent,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
-                                }
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Add custom activity",
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Custom",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent
+                                )
                             }
                         }
-                        Icon(
-                            imageVector = if (isCollapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = if (isCollapsed) "Expand" else "Collapse",
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
-                    AnimatedVisibility(visible = !isCollapsed) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            categoryItems.forEach { activity ->
-                                val selected = activity.key in state.selectedActivityKeys
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
+
+                    groupedActivities.forEach { (category, categoryItems) ->
+                        val isGroupExpanded = activityPickerState.isCategoryExpanded(category)
+                        val selectedItemsInGroup = categoryItems.filter { it.key in state.selectedActivityKeys }
+                        val groupChevronRotation by animateFloatAsState(
+                            targetValue = if (isGroupExpanded) 180f else 0f,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "activityGroupChevron_${category.name}"
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
                                         feedback.play(FeedbackEvent.TAP, view)
-                                        onToggleActivity(activity.key)
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "${activity.emoji} ${activity.label}",
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = palette.glassChipFill,
-                                        labelColor = palette.textPrimary,
-                                        selectedContainerColor = accent,
-                                        selectedLabelColor = palette.onAccent
-                                    ),
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
-                                        selected = selected,
-                                        borderColor = palette.borderSubtle,
-                                        selectedBorderColor = accent
+                                        activityPickerState = activityPickerState.toggleCategory(category)
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "${category.emoji}  ${category.label.uppercase()}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selectedItemsInGroup.isNotEmpty()) palette.textPrimary else palette.textMuted,
+                                        fontWeight = if (selectedItemsInGroup.isNotEmpty()) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    if (selectedItemsInGroup.isNotEmpty()) {
+                                        Surface(
+                                            color = accent.copy(alpha = if (palette.isDark) 0.2f else 0.14f),
+                                            shape = RoundedCornerShape(50),
+                                            border = BorderStroke(0.5.dp, accent.copy(alpha = 0.4f))
+                                        ) {
+                                            Text(
+                                                text = "${selectedItemsInGroup.size} selected",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = if (isGroupExpanded) {
+                                        "Collapse ${category.label}"
+                                    } else {
+                                        "Expand ${category.label}"
+                                    },
+                                    tint = palette.textMuted,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .rotate(groupChevronRotation)
                                 )
+                            }
+
+                            AnimatedVisibility(
+                                visible = !isGroupExpanded && selectedItemsInGroup.isNotEmpty(),
+                                enter = expandVertically(animationSpec = tween(200)) + fadeIn(animationSpec = tween(160)),
+                                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(120))
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    selectedItemsInGroup.forEach { activity ->
+                                        Surface(
+                                            color = accent.copy(alpha = if (palette.isDark) 0.16f else 0.12f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(0.75.dp, accent.copy(alpha = 0.4f))
+                                        ) {
+                                            Text(
+                                                text = "${activity.emoji} ${activity.label}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = palette.textPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = isGroupExpanded,
+                                enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
+                                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140))
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    categoryItems.forEach { activity ->
+                                        val selected = activity.key in state.selectedActivityKeys
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                feedback.play(FeedbackEvent.TAP, view)
+                                                onToggleActivity(activity.key)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "${activity.emoji} ${activity.label}",
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = palette.glassChipFill,
+                                                labelColor = palette.textPrimary,
+                                                selectedContainerColor = accent,
+                                                selectedLabelColor = palette.onAccent
+                                            ),
+                                            border = FilterChipDefaults.filterChipBorder(
+                                                enabled = true,
+                                                selected = selected,
+                                                borderColor = palette.borderSubtle,
+                                                selectedBorderColor = accent
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1779,8 +1976,146 @@ fun TodayScreen(
         )
     }
 
-    viewingPhoto?.let { file ->
-        PhotoViewerDialog(fileName = file, onDismiss = { viewingPhoto = null })
+    viewingPhotoIndex?.let { index ->
+        PhotoViewerDialog(
+            photoFiles = state.attachedPhotos,
+            initialIndex = index,
+            onDismiss = { viewingPhotoIndex = null }
+        )
+    }
+
+    if (showPhotoSourceDialog) {
+        Dialog(onDismissRequest = { showPhotoSourceDialog = false }) {
+            GlassCard(
+                shape = RoundedCornerShape(28.dp),
+                contentPadding = 20.dp
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Add Photos",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Capture a moment or pick as many photos as you like.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary
+                        )
+                    }
+
+                    GlassPillSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        accentTint = accent,
+                        onClick = {
+                            feedback.play(FeedbackEvent.TAP, view)
+                            showPhotoSourceDialog = false
+                            launchCameraCapture()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = if (palette.isDark) 0.22f else 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoCamera,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Take Photo",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Open camera — no camera permission needed",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    GlassPillSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        onClick = {
+                            feedback.play(FeedbackEvent.TAP, view)
+                            showPhotoSourceDialog = false
+                            runCatching {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }.onFailure {
+                                feedback.play(FeedbackEvent.ERROR, view)
+                                photoError = "Photo picker unavailable on this device"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.glassChipFill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                    contentDescription = null,
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Choose from Gallery",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Select one or multiple photos to append",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showPhotoSourceDialog = false }) {
+                            Text("Cancel", color = palette.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showAddActivityDialog) {

@@ -49,9 +49,9 @@ object BackupManager {
     private const val BAK_SUFFIX = ".bak"
     private const val SHARED_FILE_RETENTION_MS = 86_400_000L
     private const val MAX_BACKUP_JSON_CHARS = 50_000_000
-    private const val MAX_MEDIA_FILE_BYTES = 50_000_000L
-    private const val MAX_ZIP_TOTAL_BYTES = 250_000_000L
-    private const val MAX_ZIP_ENTRIES = 5_000
+    private const val MAX_MEDIA_FILE_BYTES = 512_000_000L
+    private const val MAX_ZIP_TOTAL_BYTES = 2_000_000_000L
+    private const val MAX_ZIP_ENTRIES = 50_000
     private const val ZIP_JSON_ENTRY = "backup.json"
     private const val ZIP_PHOTOS_PREFIX = "media/photos/"
     private const val ZIP_AUDIO_PREFIX = "media/audio/"

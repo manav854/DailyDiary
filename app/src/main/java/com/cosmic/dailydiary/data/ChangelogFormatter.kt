@@ -29,15 +29,14 @@ object ChangelogFormatter {
 
     const val CURRENT_VERSION_NOTES: String = """
 ### New Features
-- **Readable "What's New" Changelog**: View formatted release notes, version jump, and download size before updating.
-- **Post-Update Highlights**: See what changed on the first launch after an update, or tap your version row in Settings anytime.
+- **Camera Capture ("Take Photo")**: Choose between taking a photo right from the camera or picking from your gallery when attaching memories — no camera permission required.
+- **Unlimited Photos per Entry**: Attach as many photos as you like with smooth horizontally scrollable strips, compact count badges, and a swipeable full-screen photo viewer.
+- **Unlimited Voice Memos**: Record memos of any length with no 2-minute cap, automatic keep-screen-on protection while recording, and H:MM:SS duration formatting for hour-long sessions.
 
 ### Improvements
-- **Structured Release Notes**: Releases now pull clean user-friendly notes straight from `CHANGELOG.md`.
-- **Zero Extra Weight**: Powered by a tiny built-in Kotlin formatter with no third-party Markdown libraries.
-
-### Fixes
-- Safely handles blank, null, or auto-generated GitHub release notes containing raw comparison links.
+- **Collapsed Activities Picker by Default**: The "What filled your day?" section and all activity groups now start collapsed with smooth animations, rotating chevrons, tap feedback, and at-a-glance selected previews.
+- **Streaming Backup Bounds**: Raised ZIP and encrypted .ddbackup streaming media limits so entries with large photo sets or long voice memos back up and restore safely.
+- **Automatic Temp Cleanup**: Camera preview cache files are cleaned up on save, cancel, error, and app startup.
 """
 
     private val compareLineRegex = Regex(

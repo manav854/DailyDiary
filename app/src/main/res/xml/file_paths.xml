@@ -2,6 +2,7 @@
 <paths>
     <cache-path name="shared_backups" path="shared_backups/" />
     <cache-path name="shared_exports" path="shared_exports/" />
+    <cache-path name="camera_cache" path="camera/" />
     <cache-path name="cache_backups" path="." />
     <cache-path name="updates" path="updates/" />
     <files-path name="backups" path="backups/" />

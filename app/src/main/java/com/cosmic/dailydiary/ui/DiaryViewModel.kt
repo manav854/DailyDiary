@@ -287,6 +287,7 @@ class DiaryViewModel(
             withContext(ioDispatcher) {
                 BackupManager.cleanupStalePendingRestores(appContext)
                 ExternalDiaryImporter.cleanupStaleStagingDirs(appContext)
+                PhotoStorageManager.cleanupCameraCache(appContext)
                 runCatching { purgeExpiredTrashInternal(System.currentTimeMillis()) }
             }
             if (preferences.smartReminderEnabled) {
@@ -629,8 +630,7 @@ class DiaryViewModel(
         _composer.update { state ->
             val (merged, _) = MediaFileUtils.mergeAttachedPhotos(
                 existing = state.attachedPhotos,
-                incoming = fileNames,
-                maxPhotos = PhotoStorageManager.MAX_PHOTOS_PER_ENTRY
+                incoming = fileNames
             )
             if (merged == state.attachedPhotos) {
                 state
@@ -1410,7 +1410,7 @@ class DiaryViewModel(
                     }
 
                     val savedPhotoNames = mutableListOf<String>()
-                    record.photoRefs.take(MediaFileUtils.MAX_PHOTOS_PER_ENTRY).forEach { ref ->
+                    record.photoRefs.forEach { ref ->
                         val stagedFile = staged.stagedPhotosByRef[ref] ?: return@forEach
                         val photoRes = PhotoStorageManager.saveCompressedPhotoFromFile(appContext, stagedFile)
                         photoRes.onSuccess { fileName ->

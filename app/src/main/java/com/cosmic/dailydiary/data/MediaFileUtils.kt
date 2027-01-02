@@ -8,8 +8,6 @@ import java.util.Locale
  * appending dictated speech text, and cleaning up orphaned media files safely.
  */
 object MediaFileUtils {
-    const val MAX_PHOTOS_PER_ENTRY = 3
-    const val MAX_AUDIO_DURATION_MS = 120_000L
     const val MIN_VALID_AUDIO_DURATION_MS = 500L
 
     const val MEDIA_ROOT_DIR = "media"
@@ -44,13 +42,14 @@ object MediaFileUtils {
             .joinToString(",")
 
     /**
-     * Merges newly picked photo filenames into [existing], enforcing [maxPhotos].
+     * Merges newly picked or captured photo filenames into [existing], sanitizing and deduplicating.
+     * Supports unlimited photos by default (`maxPhotos = Int.MAX_VALUE`).
      * Returns the updated list and how many newly picked filenames were actually added.
      */
     fun mergeAttachedPhotos(
         existing: List<String>,
         incoming: List<String>,
-        maxPhotos: Int = MAX_PHOTOS_PER_ENTRY
+        maxPhotos: Int = Int.MAX_VALUE
     ): Pair<List<String>, Int> {
         val current = existing.mapNotNull { sanitizeFileName(it) }.distinct().toMutableList()
         val startCount = current.size
@@ -120,13 +119,19 @@ object MediaFileUtils {
     }
 
     /**
-     * Formats milliseconds as `m:ss` (e.g. `0:07`, `1:42`, `2:00`).
+     * Formats milliseconds as `m:ss` (e.g. `0:07`, `1:42`, `59:59`), switching to
+     * `H:MM:SS` once >= 60 minutes (e.g. `1:00:00`, `2:05:09`).
      */
     fun formatDurationMs(durationMs: Long): String {
         val safeMs = durationMs.coerceAtLeast(0L)
         val totalSeconds = (safeMs + 499L) / 1000L
-        val minutes = totalSeconds / 60L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
         val seconds = totalSeconds % 60L
-        return String.format(Locale.ROOT, "%d:%02d", minutes, seconds)
+        return if (hours > 0L) {
+            String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.ROOT, "%d:%02d", minutes, seconds)
+        }
     }
 }
