@@ -14,6 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -56,13 +60,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cosmic.dailydiary.BuildConfig
+import com.cosmic.dailydiary.data.ChangelogBlock
+import com.cosmic.dailydiary.data.ChangelogFormatter
 import com.cosmic.dailydiary.data.UpdateChecker
 import com.cosmic.dailydiary.data.UpdateInfo
+import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
+import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import kotlinx.coroutines.CancellationException
@@ -84,12 +96,15 @@ private sealed interface UpdateDialogState {
     data class Error(val message: String) : UpdateDialogState
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateAvailableDialog(
     info: UpdateInfo,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
     val accent = LocalAccentColor.current
     val palette = LocalDiaryPalette.current
     val coroutineScope = rememberCoroutineScope()
@@ -115,6 +130,7 @@ fun UpdateAvailableDialog(
             val msg = err.localizedMessage?.takeIf { it.isNotBlank() }
                 ?: err.message?.takeIf { it.isNotBlank() }
                 ?: err.javaClass.simpleName
+            feedback.play(FeedbackEvent.ERROR, view)
             state = UpdateDialogState.Error("Could not launch installer: $msg")
         }
     }
@@ -166,6 +182,7 @@ fun UpdateAvailableDialog(
     }
 
     fun startDownload() {
+        feedback.play(FeedbackEvent.TAP, view)
         downloadJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         state = UpdateDialogState.Downloading(downloadedBytes = 0L, totalBytes = -1L)
@@ -205,12 +222,14 @@ fun UpdateAvailableDialog(
             downloadJob = null
 
             result.onSuccess { apkFile ->
+                feedback.play(FeedbackEvent.SAVE_CHIME, view)
                 handleDownloadedApk(apkFile)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 val msg = err.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: err.message?.takeIf { it.isNotBlank() }
                     ?: err.javaClass.simpleName
+                feedback.play(FeedbackEvent.ERROR, view)
                 state = UpdateDialogState.Error(msg)
             }
         }
@@ -223,6 +242,8 @@ fun UpdateAvailableDialog(
     val errorContainer = Color(0xFFEF476F).copy(alpha = if (palette.isDark) 0.16f else 0.11f)
     val dialogAccent = if (state is UpdateDialogState.Error) errorColor else accent
     val dialogShape = RoundedCornerShape(28.dp)
+    val apkSizeLabel = remember(info.apkSizeBytes) { UpdateChecker.formatApkSize(info.apkSizeBytes) }
+    val publishedLabel = remember(info.publishedAt) { UpdateChecker.formatPublishedDate(info.publishedAt) }
 
     val bgBrush = remember(palette) {
         Brush.verticalGradient(
@@ -280,7 +301,7 @@ fun UpdateAvailableDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -316,26 +337,88 @@ fun UpdateAvailableDialog(
                     }
                 }
 
+                // Bento metadata pills (size & published date)
+                if (apkSizeLabel.isNotEmpty() || publishedLabel.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (apkSizeLabel.isNotEmpty()) {
+                            GlassPillSurface(accentTint = accent) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = apkSizeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        if (publishedLabel.isNotEmpty()) {
+                            GlassPillSurface {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CalendarToday,
+                                        contentDescription = null,
+                                        tint = palette.textSecondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = publishedLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 when (val current = state) {
                     is UpdateDialogState.Idle -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "RELEASE NOTES",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.textMuted
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "WHAT'S NEW",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             Surface(
                                 color = palette.glassChipFill,
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 border = BorderStroke(1.dp, palette.borderSubtle),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 240.dp)
+                                    .heightIn(max = 260.dp)
                             ) {
-                                Text(
-                                    text = info.releaseNotes,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textPrimary,
+                                ChangelogContent(
+                                    rawMarkdown = info.releaseNotes,
                                     modifier = Modifier
                                         .verticalScroll(rememberScrollState())
                                         .padding(14.dp)
@@ -348,7 +431,12 @@ fun UpdateAvailableDialog(
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = onDismiss) {
+                            TextButton(
+                                onClick = {
+                                    feedback.play(FeedbackEvent.TAP, view)
+                                    onDismiss()
+                                }
+                            ) {
                                 Text("Later", color = palette.textSecondary)
                             }
                             Spacer(modifier = Modifier.width(8.dp))
@@ -618,6 +706,195 @@ fun UpdateVersionBadge(
                 color = accent,
                 fontWeight = FontWeight.Bold
             )
+        }
+    }
+}
+
+@Composable
+fun ChangelogContent(
+    rawMarkdown: String,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalDiaryPalette.current
+    val accent = LocalAccentColor.current
+    val blocks = remember(rawMarkdown) { ChangelogFormatter.parseBlocks(rawMarkdown) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is ChangelogBlock.Heading -> {
+                    if (index > 0) Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = block.text,
+                        style = if (block.level <= 2) {
+                            MaterialTheme.typography.titleSmall
+                        } else {
+                            MaterialTheme.typography.labelLarge
+                        },
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                }
+                is ChangelogBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                        Text(
+                            text = buildBoldAnnotatedString(block.text),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                is ChangelogBlock.Paragraph -> {
+                    Text(
+                        text = buildBoldAnnotatedString(block.text),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun buildBoldAnnotatedString(text: String): AnnotatedString = buildAnnotatedString {
+    ChangelogFormatter.parseBoldSpans(text).forEach { span ->
+        if (span.isBold) {
+            pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+            append(span.text)
+            pop()
+        } else {
+            append(span.text)
+        }
+    }
+}
+
+@Composable
+fun WhatsNewDialog(
+    versionName: String,
+    rawNotes: String,
+    onDismiss: () -> Unit
+) {
+    val view = LocalView.current
+    val feedback = LocalFeedbackManager.current
+    val palette = LocalDiaryPalette.current
+    val accent = LocalAccentColor.current
+    val dialogShape = RoundedCornerShape(28.dp)
+
+    val bgBrush = remember(palette) {
+        Brush.verticalGradient(
+            colors = listOf(
+                palette.surfaceElevated.copy(alpha = if (palette.isDark) 0.94f else 0.98f),
+                palette.surface.copy(alpha = if (palette.isDark) 0.92f else 0.96f)
+            )
+        )
+    }
+    val borderBrush = remember(palette, accent) {
+        Brush.linearGradient(
+            colors = listOf(
+                palette.glassBorderTop,
+                accent.copy(alpha = if (palette.isDark) 0.36f else 0.28f),
+                palette.glassBorderBottom
+            )
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(dialogShape)
+                .background(bgBrush)
+                .border(1.dp, borderBrush, dialogShape),
+            color = Color.Transparent,
+            shape = dialogShape,
+            tonalElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.20f))
+                            .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "What's New",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "DailyDiary v$versionName",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Surface(
+                    color = palette.glassChipFill,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                ) {
+                    ChangelogContent(
+                        rawMarkdown = rawNotes,
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp)
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        feedback.play(FeedbackEvent.TAP, view)
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = palette.onAccent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Got it", fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

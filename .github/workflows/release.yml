@@ -307,8 +307,61 @@ jobs:
             app/build/outputs/apk/release/app-release.apk.sha256
           if-no-files-found: error
 
-      - name: Publish GitHub Release
-        if: ${{ steps.signing.outputs.signing_mode == 'persistent' }}
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$RUNNER_TEMP/release_notes.md"
+          rm -f "$NOTES_FILE"
+
+          if [ -f "CHANGELOG.md" ]; then
+            awk -v tag="$TAG" '
+              BEGIN { in_section = 0 }
+              /^##[[:space:]]+/ {
+                if (in_section) exit
+                if ($0 ~ "^##[[:space:]]+\\[?" tag "\\]?([[:space:]]|$)") {
+                  in_section = 1
+                  next
+                }
+              }
+              in_section { print }
+            ' CHANGELOG.md | sed -e '/./,$!d' -e ':a' -e '/^\n*$/{$d;N;ba}' > "$NOTES_FILE"
+          fi
+
+          if [ -s "$NOTES_FILE" ]; then
+            {
+              echo ""
+              echo "---"
+              echo "Signed with persistent certificate SHA-256: \`$CERT_SHA256\`"
+            } >> "$NOTES_FILE"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "notes_file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+            echo "Extracted release notes for $TAG from CHANGELOG.md:"
+            cat "$NOTES_FILE"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No section for $TAG found in CHANGELOG.md; falling back to auto-generated release notes."
+          fi
+
+      - name: Publish GitHub Release (from CHANGELOG.md)
+        if: ${{ steps.signing.outputs.signing_mode == 'persistent' && steps.notes.outputs.found == 'true' }}
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "DailyDiary ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: false
+          body_path: ${{ steps.notes.outputs.notes_file }}
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/app-release.apk.sha256
+
+      - name: Publish GitHub Release (auto-generated notes)
+        if: ${{ steps.signing.outputs.signing_mode == 'persistent' && steps.notes.outputs.found != 'true' }}
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -324,4 +377,4 @@ jobs:
 
       - name: Cleanup temporary signing files
         if: always()
-        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/ephemeral_alias" "$RUNNER_TEMP/ephemeral_pass"
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/ephemeral_alias" "$RUNNER_TEMP/ephemeral_pass" "$RUNNER_TEMP/release_notes.md"

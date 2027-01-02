@@ -26,6 +26,12 @@
 -keep class com.cosmic.dailydiary.data.ExternalImportProgress { *; }
 -keep class com.cosmic.dailydiary.data.ExternalImportSummary { *; }
 -keep class com.cosmic.dailydiary.data.StagedExternalImport { *; }
+-keep class com.cosmic.dailydiary.data.UpdateInfo { *; }
+-keep class com.cosmic.dailydiary.data.UpdateChecker { *; }
+-keep class com.cosmic.dailydiary.data.ChangelogFormatter { *; }
+-keep class com.cosmic.dailydiary.data.ChangelogBlock { *; }
+-keep class com.cosmic.dailydiary.data.ChangelogBlock$* { *; }
+-keep class com.cosmic.dailydiary.data.ChangelogSpan { *; }
 -keep enum com.cosmic.dailydiary.data.** { *; }
 
 # Keep centralized haptic & procedural sound feedback engine

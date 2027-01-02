@@ -136,6 +136,7 @@ import com.cosmic.dailydiary.data.BackupCrypto
 import com.cosmic.dailydiary.data.BackupFileFormat
 import com.cosmic.dailydiary.data.BackupManager
 import com.cosmic.dailydiary.data.BugReportHelper
+import com.cosmic.dailydiary.data.ChangelogFormatter
 import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.ExportDateRange
 import com.cosmic.dailydiary.data.ExportFormat
@@ -166,6 +167,7 @@ import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.MoodEditorDialog
 import com.cosmic.dailydiary.ui.components.UpdateAvailableDialog
+import com.cosmic.dailydiary.ui.components.WhatsNewDialog
 import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
 import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.AmoledBackground
@@ -333,6 +335,7 @@ fun SettingsScreen(
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var showWhatsNewDialog by remember { mutableStateOf(false) }
 
     fun showFeedback(message: String, isError: Boolean = false) {
         if (isError) {
@@ -1544,7 +1547,18 @@ fun SettingsScreen(
 
         // 7. Updates & Report a Bug
         GlassCard(shape = RoundedCornerShape(26.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        feedback.play(FeedbackEvent.TAP, view)
+                        showWhatsNewDialog = true
+                    }
+                    .padding(vertical = 2.dp)
+            ) {
                 Box(
                     modifier = Modifier
                         .size(40.dp)
@@ -1562,9 +1576,20 @@ fun SettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("App Updates", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                     Text(
-                        text = "Current version: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Tap for What's New",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                GlassPillSurface(accentTint = accent) {
+                    Text(
+                        text = "Notes",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -1578,6 +1603,7 @@ fun SettingsScreen(
                         try {
                             when (val result = UpdateChecker.checkForUpdates(BuildConfig.VERSION_NAME)) {
                                 is UpdateCheckResult.UpdateAvailable -> {
+                                    feedback.play(FeedbackEvent.SAVE_CHIME, view)
                                     updateStatusText = "Update available: v${result.info.versionName}"
                                     availableUpdate = result.info
                                 }
@@ -1698,7 +1724,14 @@ fun SettingsScreen(
             text = "DailyDiary v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Glass UI · Auto-Backup",
             style = MaterialTheme.typography.labelMedium,
             color = palette.textMuted,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp)
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable {
+                    feedback.play(FeedbackEvent.TAP, view)
+                    showWhatsNewDialog = true
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
         )
     }
 
@@ -1953,6 +1986,14 @@ fun SettingsScreen(
         UpdateAvailableDialog(
             info = info,
             onDismiss = { availableUpdate = null }
+        )
+    }
+
+    if (showWhatsNewDialog) {
+        WhatsNewDialog(
+            versionName = BuildConfig.VERSION_NAME,
+            rawNotes = ChangelogFormatter.CURRENT_VERSION_NOTES,
+            onDismiss = { showWhatsNewDialog = false }
         )
     }
 }

@@ -25,7 +25,9 @@ data class UpdateInfo(
     val tagName: String,
     val releaseNotes: String,
     val apkDownloadUrl: String,
-    val releasePageUrl: String
+    val releasePageUrl: String,
+    val publishedAt: String = "",
+    val apkSizeBytes: Long = 0L
 )
 
 sealed class UpdateCheckResult {
@@ -299,21 +301,52 @@ object UpdateChecker {
         return tempFile.renameTo(targetFile)
     }
 
+    internal fun formatApkSize(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        return when {
+            bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+            bytes >= 1024L -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+            else -> "$bytes B"
+        }
+    }
+
+    internal fun formatPublishedDate(rawIso: String): String {
+        val cleaned = rawIso.trim()
+        if (cleaned.isEmpty()) return ""
+        return runCatching {
+            val instant = java.time.Instant.parse(cleaned)
+            instant.atZone(java.time.ZoneId.systemDefault())
+                .toLocalDate()
+                .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.ENGLISH))
+        }.getOrElse {
+            if (cleaned.length >= 10 && cleaned[4] == '-' && cleaned[7] == '-') {
+                runCatching {
+                    java.time.LocalDate.parse(cleaned.substring(0, 10))
+                        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.ENGLISH))
+                }.getOrDefault("")
+            } else {
+                ""
+            }
+        }
+    }
+
     internal fun parseLatestReleaseJson(json: String): UpdateInfo? {
         if (json.isBlank()) return null
         val root = JSONObject(json)
-        val rawTag = root.optString("tag_name", "").trim()
+        val rawTag = if (root.isNull("tag_name")) "" else root.optString("tag_name", "").trim()
         if (rawTag.isEmpty()) return null
         val cleanVersion = rawTag.removePrefix("v").removePrefix("V").trim()
         if (cleanVersion.isEmpty()) return null
 
-        val notes = root.optString("body", "").trim()
-            .ifEmpty { "Bug fixes, reliability polish, and performance improvements." }
-        val releasePageUrl = root.optString("html_url", "").trim()
+        val rawBody = if (root.isNull("body")) "" else root.optString("body", "")
+        val notes = ChangelogFormatter.cleanReleaseNotes(rawBody)
+        val publishedAt = if (root.isNull("published_at")) "" else root.optString("published_at", "").trim()
+        val releasePageUrl = (if (root.isNull("html_url")) "" else root.optString("html_url", "").trim())
             .takeIf { it.startsWith("https://") }
             ?: "https://github.com/manav854/DailyDiary/releases/tag/$rawTag"
 
         var apkUrl = ""
+        var apkSizeBytes = 0L
         val assets = root.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -322,6 +355,7 @@ object UpdateChecker {
                 val downloadUrl = asset.optString("browser_download_url", "").trim()
                 if (name.endsWith(".apk", ignoreCase = true) && downloadUrl.startsWith("https://")) {
                     apkUrl = downloadUrl
+                    apkSizeBytes = if (asset.isNull("size")) 0L else asset.optLong("size", 0L).coerceAtLeast(0L)
                     break
                 }
             }
@@ -333,7 +367,9 @@ object UpdateChecker {
             tagName = rawTag,
             releaseNotes = notes,
             apkDownloadUrl = apkUrl,
-            releasePageUrl = releasePageUrl
+            releasePageUrl = releasePageUrl,
+            publishedAt = publishedAt,
+            apkSizeBytes = apkSizeBytes
         )
     }
 

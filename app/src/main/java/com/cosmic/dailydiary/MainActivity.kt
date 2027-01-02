@@ -47,6 +47,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.cosmic.dailydiary.data.ChangelogFormatter
 import com.cosmic.dailydiary.data.ExportDateRange
 import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.UpdateCheckResult
@@ -58,6 +59,7 @@ import com.cosmic.dailydiary.ui.components.FloatingNavItem
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.components.GlassFloatingNavBar
 import com.cosmic.dailydiary.ui.components.UpdateAvailableDialog
+import com.cosmic.dailydiary.ui.components.WhatsNewDialog
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
 import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
 import com.cosmic.dailydiary.ui.feedback.FeedbackManager
@@ -187,6 +189,19 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    // Post-update "What's New" detection (never shown on fresh install or over lock screen)
+                    var showWhatsNew by rememberSaveable { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        val currentCode = BuildConfig.VERSION_CODE
+                        val lastSeen = prefs.lastSeenVersionCode
+                        val hasExisting = prefs.hasExistingInstallState()
+                        if (PreferencesManager.shouldShowWhatsNewOnLaunch(currentCode, lastSeen, hasExisting)) {
+                            showWhatsNew = true
+                        } else if (lastSeen == 0 && !hasExisting) {
+                            prefs.lastSeenVersionCode = currentCode
+                        }
+                    }
+
                     val hasPin = prefs.pinEnabled && prefs.hasPin()
                     val useBiometric = biometricEnabled && BiometricHelper.canAuthenticate(this@MainActivity)
                     var isUnlocked by rememberSaveable {
@@ -221,10 +236,20 @@ class MainActivity : FragmentActivity() {
                             preferences = prefs,
                             openTodayTrigger = openTodayTrigger
                         )
-                        availableUpdate?.let { info ->
+                        val activeUpdate = availableUpdate
+                        if (activeUpdate != null) {
                             UpdateAvailableDialog(
-                                info = info,
+                                info = activeUpdate,
                                 onDismiss = { availableUpdate = null }
+                            )
+                        } else if (showWhatsNew) {
+                            WhatsNewDialog(
+                                versionName = BuildConfig.VERSION_NAME,
+                                rawNotes = ChangelogFormatter.CURRENT_VERSION_NOTES,
+                                onDismiss = {
+                                    prefs.lastSeenVersionCode = BuildConfig.VERSION_CODE
+                                    showWhatsNew = false
+                                }
                             )
                         }
                     }

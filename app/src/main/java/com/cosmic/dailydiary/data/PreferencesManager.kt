@@ -89,6 +89,15 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean(KEY_SOUND_EFFECTS_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_SOUND_EFFECTS_ENABLED, value).apply()
 
+    var lastSeenVersionCode: Int
+        get() = prefs.getInt(KEY_LAST_SEEN_VERSION_CODE, 0).coerceAtLeast(0)
+        set(value) = prefs.edit().putInt(KEY_LAST_SEEN_VERSION_CODE, value.coerceAtLeast(0)).apply()
+
+    fun hasExistingInstallState(): Boolean =
+        prefs.getBoolean(KEY_DEFAULT_ACTIVITIES_SEEDED, false) ||
+            prefs.getBoolean(KEY_DEFAULT_MOODS_SEEDED, false) ||
+            prefs.getLong(KEY_LAST_BACKUP_TS, 0L) > 0L
+
     var reminderEnabled: Boolean
         get() = prefs.getBoolean(KEY_REMINDER_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_REMINDER_ENABLED, value).apply()
@@ -204,6 +213,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_SCREEN_PRIVACY_ENABLED = "screen_privacy_enabled"
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         private const val KEY_SOUND_EFFECTS_ENABLED = "sound_effects_enabled"
+        private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
         private const val KEY_REMINDER_ENABLED = "reminder_enabled"
         private const val KEY_REMINDER_HOUR = "reminder_hour"
         private const val KEY_REMINDER_MINUTE = "reminder_minute"
@@ -217,5 +227,19 @@ class PreferencesManager(context: Context) {
         private const val PBKDF2_KEY_LENGTH_BITS = 256
         private const val SALT_BYTES = 16
         private val secureRandom = SecureRandom()
+
+        /**
+         * Returns true when the user upgraded from an earlier app version (either a tracked
+         * `lastSeenVersionCode < currentVersionCode` or an existing pre-tracking install).
+         */
+        fun shouldShowWhatsNewOnLaunch(
+            currentVersionCode: Int,
+            lastSeenVersionCode: Int,
+            hasExistingInstallState: Boolean
+        ): Boolean = when {
+            lastSeenVersionCode in 1 until currentVersionCode -> true
+            lastSeenVersionCode == 0 && hasExistingInstallState -> true
+            else -> false
+        }
     }
 }
