@@ -174,8 +174,7 @@ object ExportManager {
         try {
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
-                out.flush()
-                out.fd.sync()
+                BackupManager.syncFileOutputStreamSafely(out)
             }
             if (!tmp.renameTo(target)) {
                 if (target.exists()) target.delete()

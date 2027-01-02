@@ -28,15 +28,9 @@ object ChangelogFormatter {
     const val DEFAULT_FALLBACK_NOTES = "Bug fixes and improvements."
 
     const val CURRENT_VERSION_NOTES: String = """
-### New Features
-- **Camera Capture ("Take Photo")**: Choose between taking a photo right from the camera or picking from your gallery when attaching memories — no camera permission required.
-- **Unlimited Photos per Entry**: Attach as many photos as you like with smooth horizontally scrollable strips, compact count badges, and a swipeable full-screen photo viewer.
-- **Unlimited Voice Memos**: Record memos of any length with no 2-minute cap, automatic keep-screen-on protection while recording, and H:MM:SS duration formatting for hour-long sessions.
-
-### Improvements
-- **Collapsed Activities Picker by Default**: The "What filled your day?" section and all activity groups now start collapsed with smooth animations, rotating chevrons, tap feedback, and at-a-glance selected previews.
-- **Streaming Backup Bounds**: Raised ZIP and encrypted .ddbackup streaming media limits so entries with large photo sets or long voice memos back up and restore safely.
-- **Automatic Temp Cleanup**: Camera preview cache files are cleaned up on save, cancel, error, and app startup.
+### Fixes
+- **Fixed "Save to Google Drive" Crash**: Resolved a `SyncFailedException` caused by calling `fd.sync()` after `ZipOutputStream` had already closed the output stream during unencrypted backup exports.
+- **Safer SAF & Cache Exports**: Flushes and syncs local backup/export cache files safely and ensures external SAF providers (Backup, CSV, Markdown, PDF) never fail if they reject `fsync()`.
 """
 
     private val compareLineRegex = Regex(

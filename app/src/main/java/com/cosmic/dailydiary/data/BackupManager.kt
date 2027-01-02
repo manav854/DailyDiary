@@ -7,12 +7,15 @@ import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.SyncFailedException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -108,27 +111,26 @@ object BackupManager {
         val file = synchronized(fileLock) {
             val dir = ensureDir(File(appContext.cacheDir, SHARED_BACKUP_DIR))
             val target = File(dir, fileName)
-            val tmp = File(dir, "${target.name}$TEMP_SUFFIX")
-            try {
-                FileOutputStream(tmp).use { fos ->
-                    writeBackupArchive(
-                        context = appContext,
-                        entries = entries,
-                        activities = activities,
-                        moods = moods,
-                        goals = goals,
-                        reminders = reminders,
-                        exportedAt = exportedAt,
-                        outputStream = fos,
-                        passphrase = passphrase
-                    )
-                    fos.flush()
-                    fos.fd.sync()
-                }
-                moveTempIntoPlace(tmp, target, File(dir, "${target.name}$BAK_SUFFIX"))
-            } finally {
-                if (tmp.exists()) tmp.delete()
-            }
+            val json = exportToJson(
+                entries = entries,
+                activities = activities,
+                exportedAt = exportedAt,
+                moods = moods,
+                goals = goals,
+                reminders = reminders
+            )
+            val referencedPhotos = entries.flatMap { it.photoPaths }.toSet()
+            val referencedAudio = entries.mapNotNull { it.audioFileName }.toSet()
+            writeShareableBackupArchiveToFile(
+                target = target,
+                json = json,
+                photoSearchDirs = PhotoStorageManager.getAllPhotoSearchDirs(appContext),
+                audioDir = AudioMemoManager.getAudioDir(appContext),
+                referencedPhotos = referencedPhotos,
+                referencedAudio = referencedAudio,
+                passphrase = passphrase,
+                stagingDir = appContext.cacheDir
+            )
             cleanupStaleSharedFiles(dir, keepName = target.name)
             target
         }
@@ -545,7 +547,7 @@ object BackupManager {
         referencedAudio: Set<String>,
         outputStream: OutputStream
     ) {
-        ZipOutputStream(outputStream).use { zos ->
+        ZipOutputStream(BufferedOutputStream(NonClosingOutputStream(outputStream), IO_BUFFER_BYTES)).use { zos ->
             val jsonBytes = json.toByteArray(Charsets.UTF_8)
             zos.putNextEntry(ZipEntry(ZIP_JSON_ENTRY))
             zos.write(jsonBytes)
@@ -563,6 +565,43 @@ object BackupManager {
                 writeFileToZip(zos, "$ZIP_AUDIO_PREFIX$safeName", file)
             }
             zos.finish()
+            zos.flush()
+        }
+    }
+
+    internal fun writeShareableBackupArchiveToFile(
+        target: File,
+        json: String,
+        photoSearchDirs: List<File>,
+        audioDir: File,
+        referencedPhotos: Set<String>,
+        referencedAudio: Set<String>,
+        passphrase: String? = null,
+        stagingDir: File = target.parentFile ?: audioDir,
+        iterations: Int = BackupCrypto.DEFAULT_ITERATIONS
+    ) {
+        val dir = target.parentFile
+            ?: throw IOException("Backup target has no parent directory: ${target.path}")
+        ensureDir(dir)
+        val tmp = File(dir, "${target.name}$TEMP_SUFFIX")
+        try {
+            FileOutputStream(tmp).use { fos ->
+                writeBackupArchive(
+                    json = json,
+                    photoSearchDirs = photoSearchDirs,
+                    audioDir = audioDir,
+                    referencedPhotos = referencedPhotos,
+                    referencedAudio = referencedAudio,
+                    outputStream = fos,
+                    passphrase = passphrase,
+                    stagingDir = stagingDir,
+                    iterations = iterations
+                )
+                syncFileOutputStreamSafely(fos)
+            }
+            moveTempIntoPlace(tmp, target, File(dir, "${target.name}$BAK_SUFFIX"))
+        } finally {
+            if (tmp.exists()) tmp.delete()
         }
     }
 
@@ -603,6 +642,7 @@ object BackupManager {
                     reminders = reminders,
                     exportedAt = exportedAt
                 )
+                fos.flush()
             }
             tempZip.inputStream().use { plainIn ->
                 BackupCrypto.encryptStream(plainIn, outputStream, passphrase)
@@ -632,6 +672,7 @@ object BackupManager {
         try {
             FileOutputStream(tempZip).use { fos ->
                 writeBackupZip(json, photoSearchDirs, audioDir, referencedPhotos, referencedAudio, fos)
+                fos.flush()
             }
             tempZip.inputStream().use { plainIn ->
                 BackupCrypto.encryptStream(plainIn, outputStream, passphrase, iterations = iterations)
@@ -926,8 +967,7 @@ object BackupManager {
         try {
             FileOutputStream(tmp).use { fos ->
                 fos.write(content.toByteArray(Charsets.UTF_8))
-                fos.flush()
-                fos.fd.sync()
+                syncFileOutputStreamSafely(fos)
             }
             moveTempIntoPlace(tmp, target, bak)
         } finally {
@@ -937,6 +977,64 @@ object BackupManager {
             if (bak.exists() && target.isFile && target.length() > 0L) {
                 bak.delete()
             }
+        }
+    }
+
+    internal fun syncFileOutputStreamSafely(fos: FileOutputStream) {
+        fos.flush()
+        try {
+            fos.fd.sync()
+        } catch (_: SyncFailedException) {
+            // Virtual/FUSE filesystems may reject fsync() after a complete flush.
+        }
+    }
+
+    internal inline fun writeStreamIgnoringSyncFailure(
+        outputStream: OutputStream,
+        writer: (OutputStream) -> Unit
+    ) {
+        var primaryError: Throwable? = null
+        try {
+            writer(outputStream)
+            try {
+                outputStream.flush()
+            } catch (_: SyncFailedException) {
+                // External SAF providers may reject fsync() during flush().
+            }
+        } catch (t: Throwable) {
+            primaryError = t
+            throw t
+        } finally {
+            try {
+                outputStream.close()
+            } catch (closeErr: Throwable) {
+                if (closeErr !is SyncFailedException) {
+                    if (primaryError != null) {
+                        primaryError.addSuppressed(closeErr)
+                    } else {
+                        throw closeErr
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Prevents inner wrapping streams (e.g., [ZipOutputStream] / [BufferedOutputStream]) from
+     * closing or prematurely flushing the caller's stream before the caller runs `flush()` /
+     * `fd.sync()` / `close()`.
+     */
+    private class NonClosingOutputStream(delegate: OutputStream) : FilterOutputStream(delegate) {
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len)
+        }
+
+        override fun flush() {
+            // Leave flushing/syncing to the owning caller once all archive bytes are written.
+        }
+
+        override fun close() {
+            // Never close the caller's underlying stream.
         }
     }
 

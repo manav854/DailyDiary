@@ -320,4 +320,219 @@ class MediaBackupZipTest {
         }
         assertArrayEquals(audioBytes, File(dstAudioEnc, "long_memo.m4a").readBytes())
     }
+
+    @Test
+    fun writeBackupZip_keepsCallerFileOutputStreamOpenForFlushAndSync() {
+        val srcPhotos = tempFolder.newFolder("nc_src_photos")
+        val srcAudio = tempFolder.newFolder("nc_src_audio")
+        val photoBytes = byteArrayOf(11, 22, 33, 44)
+        File(srcPhotos, "pic.jpg").writeBytes(photoBytes)
+        val json = BackupManager.exportToJson(
+            entries = listOf(
+                DiaryEntry(
+                    id = 1L,
+                    date = "2027-01-02",
+                    moodLevel = 5,
+                    activitiesCsv = "STUDY",
+                    prompt = "Keep open",
+                    note = "Stream lifecycle regression test",
+                    createdAt = 1_800_200_000_000L,
+                    photoPathsCsv = "pic.jpg"
+                )
+            ),
+            activities = emptyList()
+        )
+
+        val zipFile = File(tempFolder.root, "keep_open.zip")
+        java.io.FileOutputStream(zipFile).use { fos ->
+            BackupManager.writeBackupZip(
+                json = json,
+                photoSearchDirs = listOf(srcPhotos),
+                audioDir = srcAudio,
+                referencedPhotos = setOf("pic.jpg"),
+                referencedAudio = emptySet(),
+                outputStream = fos
+            )
+            // Regression guard: ZipOutputStream.use must NOT have closed fos before fd.sync()
+            assertTrue("Expected caller FileDescriptor to remain valid before sync()", fos.fd.valid())
+            fos.flush()
+            fos.fd.sync()
+        }
+
+        val restored = zipFile.inputStream().use { input ->
+            BackupManager.importBackupFromStream(
+                inputStream = input,
+                targetPhotosDir = tempFolder.newFolder("nc_dst_photos"),
+                targetAudioDir = tempFolder.newFolder("nc_dst_audio"),
+                stagingParentDir = tempFolder.newFolder("nc_stage")
+            )
+        }
+        assertEquals(1, restored.restoredPhotoCount)
+        assertEquals("Stream lifecycle regression test", restored.payload.entries.single().note)
+    }
+
+    @Test
+    fun writeShareableBackupArchiveToFile_unencryptedAndEncrypted_completeWithoutSyncFailureAndRestore() {
+        val srcPhotos = tempFolder.newFolder("drive_src_photos")
+        val srcAudio = tempFolder.newFolder("drive_src_audio")
+        val photoBytes = byteArrayOf(5, 10, 15, 20, 25)
+        val audioBytes = byteArrayOf(90, 80, 70, 60)
+        File(srcPhotos, "sunset.jpg").writeBytes(photoBytes)
+        File(srcAudio, "voice.m4a").writeBytes(audioBytes)
+
+        val entry = DiaryEntry(
+            id = 99L,
+            date = "2027-01-02",
+            moodLevel = 5,
+            activitiesCsv = "RELAX",
+            prompt = "Drive share",
+            note = "Saved to Google Drive cleanly",
+            createdAt = 1_800_300_000_000L,
+            photoPathsCsv = "sunset.jpg",
+            audioMemoPath = "voice.m4a",
+            audioDurationMs = 9_000L
+        )
+        val json = BackupManager.exportToJson(entries = listOf(entry), activities = emptyList())
+        val sharedDir = tempFolder.newFolder("shared_backups")
+
+        // 1. Exact unencrypted "Save to Google Drive" flow (previously threw SyncFailedException)
+        val zipTarget = File(sharedDir, "DailyDiary_Backup_2027-01-02.zip")
+        BackupManager.writeShareableBackupArchiveToFile(
+            target = zipTarget,
+            json = json,
+            photoSearchDirs = listOf(srcPhotos),
+            audioDir = srcAudio,
+            referencedPhotos = setOf("sunset.jpg"),
+            referencedAudio = setOf("voice.m4a"),
+            passphrase = null,
+            stagingDir = sharedDir
+        )
+        assertTrue(zipTarget.isFile && zipTarget.length() > 0L)
+        val dstPhotosZip = tempFolder.newFolder("drive_dst_photos_zip")
+        val dstAudioZip = tempFolder.newFolder("drive_dst_audio_zip")
+        val restoredZip = zipTarget.inputStream().use { input ->
+            BackupManager.importBackupFromStream(
+                inputStream = input,
+                targetPhotosDir = dstPhotosZip,
+                targetAudioDir = dstAudioZip,
+                stagingParentDir = tempFolder.newFolder("drive_stage_zip")
+            )
+        }
+        assertEquals(1, restoredZip.restoredPhotoCount)
+        assertEquals(1, restoredZip.restoredAudioCount)
+        assertArrayEquals(photoBytes, File(dstPhotosZip, "sunset.jpg").readBytes())
+        assertArrayEquals(audioBytes, File(dstAudioZip, "voice.m4a").readBytes())
+
+        // 2. Exact password-encrypted "Save to Google Drive" flow
+        val encTarget = File(sharedDir, "DailyDiary_Backup_2027-01-02.ddbackup")
+        BackupManager.writeShareableBackupArchiveToFile(
+            target = encTarget,
+            json = json,
+            photoSearchDirs = listOf(srcPhotos),
+            audioDir = srcAudio,
+            referencedPhotos = setOf("sunset.jpg"),
+            referencedAudio = setOf("voice.m4a"),
+            passphrase = "drive-test-password",
+            stagingDir = sharedDir,
+            iterations = 10_000
+        )
+        assertTrue(encTarget.isFile && encTarget.length() > 0L)
+        val dstPhotosEnc = tempFolder.newFolder("drive_dst_photos_enc")
+        val dstAudioEnc = tempFolder.newFolder("drive_dst_audio_enc")
+        val restoredEnc = encTarget.inputStream().use { input ->
+            BackupManager.importBackupFromStream(
+                inputStream = input,
+                targetPhotosDir = dstPhotosEnc,
+                targetAudioDir = dstAudioEnc,
+                stagingParentDir = tempFolder.newFolder("drive_stage_enc"),
+                passphrase = "drive-test-password"
+            )
+        }
+        assertEquals(1, restoredEnc.restoredPhotoCount)
+        assertEquals(1, restoredEnc.restoredAudioCount)
+        assertArrayEquals(photoBytes, File(dstPhotosEnc, "sunset.jpg").readBytes())
+        assertArrayEquals(audioBytes, File(dstAudioEnc, "voice.m4a").readBytes())
+    }
+
+    @Test
+    fun writeStreamIgnoringSyncFailure_handlesSafSyncRejectionAndPropagatesRealIoErrors() {
+        val srcPhotos = tempFolder.newFolder("saf_src_photos")
+        val srcAudio = tempFolder.newFolder("saf_src_audio")
+        val json = BackupManager.exportToJson(
+            entries = listOf(
+                DiaryEntry(
+                    id = 5L,
+                    date = "2027-01-02",
+                    moodLevel = 4,
+                    activitiesCsv = "WORK",
+                    prompt = "SAF",
+                    note = "External provider export"
+                )
+            ),
+            activities = emptyList()
+        )
+
+        val backing = ByteArrayOutputStream()
+        var flushCalls = 0
+        var closeCalls = 0
+        val syncRejectingStream = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                backing.write(b)
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                backing.write(b, off, len)
+            }
+
+            override fun flush() {
+                flushCalls++
+                throw java.io.SyncFailedException("fsync unsupported by provider")
+            }
+
+            override fun close() {
+                closeCalls++
+                throw java.io.SyncFailedException("close sync unsupported by provider")
+            }
+        }
+
+        BackupManager.writeStreamIgnoringSyncFailure(syncRejectingStream) { out ->
+            BackupManager.writeBackupArchive(
+                json = json,
+                photoSearchDirs = listOf(srcPhotos),
+                audioDir = srcAudio,
+                referencedPhotos = emptySet(),
+                referencedAudio = emptySet(),
+                outputStream = out
+            )
+        }
+        assertTrue("Expected flush() to be attempted", flushCalls >= 1)
+        assertEquals(1, closeCalls)
+
+        val restored = BackupManager.importBackupFromStream(
+            inputStream = ByteArrayInputStream(backing.toByteArray()),
+            targetPhotosDir = tempFolder.newFolder("saf_dst_photos"),
+            targetAudioDir = tempFolder.newFolder("saf_dst_audio"),
+            stagingParentDir = tempFolder.newFolder("saf_stage")
+        )
+        assertEquals("External provider export", restored.payload.entries.single().note)
+
+        // Real IOException must still propagate instead of being swallowed
+        var realCloseCalled = false
+        val failingStream = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                throw java.io.IOException("disk full")
+            }
+
+            override fun close() {
+                realCloseCalled = true
+            }
+        }
+        val err = runCatching {
+            BackupManager.writeStreamIgnoringSyncFailure(failingStream) { out ->
+                out.write(1)
+            }
+        }.exceptionOrNull()
+        assertTrue(err is java.io.IOException && err !is java.io.SyncFailedException)
+        assertTrue(realCloseCalled)
+    }
 }

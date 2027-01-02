@@ -3,6 +3,12 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.10.1] - 2027-01-02
+
+### Fixes
+- **Fixed "Save to Google Drive" Crash (`SyncFailedException`)**: Wrapped `ZipOutputStream` in a non-closing buffered stream inside `BackupManager.writeBackupZip` so the underlying `FileOutputStream` stays open until `flush()` and `fd.sync()` finish before closing.
+- **Safer Export Sync Handling**: Gracefully ignores `SyncFailedException` on virtual/FUSE temp paths after flushing in `BackupManager` and `ExportManager`, and routes SAF exports (`Export Backup`, `Export CSV`, `Export Markdown`, `Export PDF`) through a shared helper that flushes and closes cleanly without failing when external providers reject `fsync()`.
+
 ## [v1.10.0] - 2027-01-02
 
 ### New Features

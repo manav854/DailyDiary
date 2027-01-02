@@ -433,9 +433,8 @@ fun SettingsScreen(
                     val stream = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
                         ?: context.contentResolver.openOutputStream(uri)
                         ?: throw IOException("Unable to open destination file")
-                    stream.use { out ->
+                    BackupManager.writeStreamIgnoringSyncFailure(stream) { out ->
                         onWriteBackupZip(out, passphrase)
-                        out.flush()
                     }
                 }
             }.onSuccess {
@@ -529,9 +528,8 @@ fun SettingsScreen(
                     val stream = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
                         ?: context.contentResolver.openOutputStream(uri)
                         ?: throw IOException("Unable to open destination file")
-                    stream.use { out ->
+                    BackupManager.writeStreamIgnoringSyncFailure(stream) { out ->
                         out.write(csv.toByteArray(Charsets.UTF_8))
-                        out.flush()
                     }
                 }
             }.onSuccess {
@@ -557,9 +555,8 @@ fun SettingsScreen(
                     val stream = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
                         ?: context.contentResolver.openOutputStream(uri)
                         ?: throw IOException("Unable to open destination file")
-                    stream.use { out ->
+                    BackupManager.writeStreamIgnoringSyncFailure(stream) { out ->
                         out.write(md.toByteArray(Charsets.UTF_8))
-                        out.flush()
                     }
                 }
             }.onSuccess {
@@ -583,7 +580,9 @@ fun SettingsScreen(
                 withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openOutputStream(uri)
                         ?: throw IOException("Unable to open destination file")
-                    stream.use { out -> onWritePdf(out, selectedRange) }
+                    BackupManager.writeStreamIgnoringSyncFailure(stream) { out ->
+                        onWritePdf(out, selectedRange)
+                    }
                 }
             }.onSuccess {
                 feedback.play(FeedbackEvent.SAVE_CHIME, view)

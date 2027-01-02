@@ -128,7 +128,11 @@ object BackupCrypto {
             if (finalChunk != null && finalChunk.isNotEmpty()) {
                 headerOut.write(finalChunk)
             }
-            headerOut.flush()
+            try {
+                headerOut.flush()
+            } catch (_: java.io.SyncFailedException) {
+                // External SAF providers may reject fsync() during flush().
+            }
         } finally {
             Arrays.fill(keyBytes, 0.toByte())
         }
