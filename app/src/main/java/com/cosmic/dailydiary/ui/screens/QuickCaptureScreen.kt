@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,12 +92,14 @@ import com.cosmic.dailydiary.data.MoodIconCatalog
 import com.cosmic.dailydiary.data.PhotoStorageManager
 import com.cosmic.dailydiary.ui.components.GlassAmbientBackground
 import com.cosmic.dailydiary.ui.components.GlassCard
+import com.cosmic.dailydiary.ui.components.bouncyPressScale
 import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
 import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.DestructiveRed
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodOnColor
+import com.cosmic.dailydiary.ui.theme.TabularNumerals
 import com.cosmic.dailydiary.widget.QuickCaptureMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -618,7 +621,9 @@ fun QuickCaptureScreen(
                                 Icon(Icons.Rounded.Mic, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                                 Text(
                                     text = "Voice memo · ${MediaFileUtils.formatDurationMs(audioDurationMs)}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFeatureSettings = TabularNumerals
+                                    ),
                                     color = palette.textPrimary
                                 )
                             }
@@ -646,6 +651,7 @@ fun QuickCaptureScreen(
             Spacer(modifier = Modifier.height(4.dp))
 
             // Primary Save button
+            val saveInteraction = remember { MutableInteractionSource() }
             Button(
                 onClick = {
                     if (isSaving) return@Button
@@ -677,6 +683,7 @@ fun QuickCaptureScreen(
                     }
                 },
                 enabled = !isSaving && !isSavingPhoto,
+                interactionSource = saveInteraction,
                 shape = RoundedCornerShape(20.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = moodColor,
@@ -685,6 +692,7 @@ fun QuickCaptureScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
+                    .bouncyPressScale(saveInteraction)
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(
@@ -739,13 +747,15 @@ private fun QuickActionPill(
     onClick: () -> Unit
 ) {
     val palette = LocalDiaryPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (active) accent.copy(alpha = 0.22f) else palette.glassChipFill,
         border = BorderStroke(1.dp, if (active) accent else palette.borderSubtle),
         modifier = modifier
+            .bouncyPressScale(interactionSource, pressedScale = 0.96f)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
@@ -756,7 +766,9 @@ private fun QuickActionPill(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = TabularNumerals
+                ),
                 color = palette.textPrimary,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,

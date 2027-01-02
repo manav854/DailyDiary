@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +64,7 @@ import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.ui.DiaryViewModel
+import com.cosmic.dailydiary.ui.components.EmptyStateCard
 import com.cosmic.dailydiary.ui.components.EntryCard
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
@@ -72,6 +74,7 @@ import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodOnColor
+import com.cosmic.dailydiary.ui.theme.TabularNumerals
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -309,9 +312,12 @@ fun CalendarScreen(
                                         ) {
                                             Text(
                                                 text = dayNumber.toString(),
-                                                fontSize = 13.sp,
-                                                lineHeight = 15.sp,
-                                                fontWeight = cellStyle.fontWeight,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontSize = 13.sp,
+                                                    lineHeight = 15.sp,
+                                                    fontWeight = cellStyle.fontWeight,
+                                                    fontFeatureSettings = TabularNumerals
+                                                ),
                                                 color = cellStyle.textColor,
                                                 maxLines = 1
                                             )
@@ -613,65 +619,39 @@ fun CalendarScreen(
 
         if (displayedEntries.isEmpty()) {
             item {
-                GlassCard(shape = RoundedCornerShape(24.dp), contentPadding = 24.dp) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (isSearchOrFilterActive) {
-                            Text(
-                                text = "No entries match your search or filters.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = palette.textSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Clear filters to return to ${selectedDate.format(shortDateFormatter)}.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textMuted,
-                                textAlign = TextAlign.Center
-                            )
-                        } else {
-                            Text(
-                                text = if (selectedDate == today) {
-                                    "No entry for today yet."
-                                } else {
-                                    "No entry for ${selectedDate.format(shortDateFormatter)}."
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Capture a mood, note, photo, or voice memo for this day.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                            Button(
-                                onClick = {
-                                    feedback.play(FeedbackEvent.TAP, view)
-                                    onWriteForDate(selectedDate)
-                                },
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = accent,
-                                    contentColor = palette.onAccent
-                                ),
-                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.EditNote,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Write for this day", fontWeight = FontWeight.Bold)
-                            }
+                if (isSearchOrFilterActive) {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.SearchOff,
+                        title = "No matching entries",
+                        message = "Clear your search or filters to return to ${selectedDate.format(shortDateFormatter)}.",
+                        tint = accent,
+                        actionLabel = "Clear filters",
+                        actionIcon = Icons.Rounded.Close,
+                        onAction = {
+                            feedback.play(FeedbackEvent.TAP, view)
+                            searchQuery = ""
+                            moodFilterLevel = null
+                            activityFilterKey = null
+                            tagFilter = null
                         }
-                    }
+                    )
+                } else {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.EditNote,
+                        title = if (selectedDate == today) {
+                            "No entry for today yet"
+                        } else {
+                            "No entry for ${selectedDate.format(shortDateFormatter)}"
+                        },
+                        message = "Capture a mood, note, photo, or voice memo for this day.",
+                        tint = accent,
+                        actionLabel = "Write for this day",
+                        actionIcon = Icons.Rounded.EditNote,
+                        onAction = {
+                            feedback.play(FeedbackEvent.TAP, view)
+                            onWriteForDate(selectedDate)
+                        }
+                    )
                 }
             }
         } else {

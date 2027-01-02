@@ -28,13 +28,12 @@ object ChangelogFormatter {
     const val DEFAULT_FALLBACK_NOTES = "Bug fixes and improvements."
 
     const val CURRENT_VERSION_NOTES: String = """
-### New Features
-- **4-Widget Home Screen Suite**: Upgraded **Quick Mood Bar** (custom moods, background logging) plus new **Quick Capture Dock** (Write, Dictate, Voice, Camera), **Streak & 7-Day Mood Strip**, and **Month Mini-Calendar** widgets.
-- **Widget Theme Setting**: Switch between **Match App Theme** and **Material You (Wallpaper)** right in Settings with instant widget refresh.
-- **Locked Write-Only Quick Capture**: Capture a fresh note, dictation, voice memo, or camera photo straight from the widget even when App Lock is on—without exposing existing entries or unlocking the full app.
-
-### Fixes
-- **Fixed Quick Mood Widget**: Hardened Glance R8/ProGuard keep rules, added custom mood lookup and safe error handling, and refreshed all widgets immediately on every entry, mood, or theme change.
+### Improvements
+- **Glass Lighting & Specular Borders**: Frosted-glass Bento cards and pills now feature delicate `1.dp` vertical gradient borders tuned for dark and light themes.
+- **Ambient Mood Wash**: Soft top background glow on Today crossfades smoothly to match your selected mood color.
+- **Tactile Micro-Animations & Tabular Numerals**: Added snappy spring press feedback on mood orbs, pills, and primary buttons, smooth collapsible card resizing, and `tnum` alignment for live timers, streaks, stats, and calendar digits.
+- **Floating Dock Fade Scrim**: Scrolling cards now glide softly behind a non-interactive gradient scrim beneath the bottom navigation bar.
+- **Polished Empty States**: Refreshed empty views across Calendar, Search/Filters, Trash Bin, Goals, and Stats with tinted circular icon badges and clear actions.
 """
 
     private val compareLineRegex = Regex(

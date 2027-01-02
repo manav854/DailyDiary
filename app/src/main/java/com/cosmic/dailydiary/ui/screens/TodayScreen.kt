@@ -33,6 +33,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -153,6 +154,7 @@ import com.cosmic.dailydiary.ui.components.LocalPhotoThumbnail
 import com.cosmic.dailydiary.ui.components.PhotoViewerDialog
 import com.cosmic.dailydiary.ui.components.StreakFlamePill
 import com.cosmic.dailydiary.ui.components.ThemeSwitcherPill
+import com.cosmic.dailydiary.ui.components.bouncyPressScale
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
 import com.cosmic.dailydiary.ui.components.rememberCurrentHour
 import com.cosmic.dailydiary.ui.theme.DestructiveRed
@@ -160,6 +162,7 @@ import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.MoodOnColor
+import com.cosmic.dailydiary.ui.theme.TabularNumerals
 import com.cosmic.dailydiary.ui.theme.readableColor
 import com.cosmic.dailydiary.ui.theme.readableOnTheme
 import kotlinx.coroutines.delay
@@ -489,15 +492,38 @@ fun TodayScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .statusBarsPadding()
-            .imePadding()
-            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomContentPadding),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    val ambientWashColor by animateColorAsState(
+        targetValue = selectedMoodBaseColor ?: accent,
+        animationSpec = tween(durationMillis = 520),
+        label = "todayAmbientWash"
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Soft, understated ambient mood wash fading smoothly behind the hero header
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            ambientWashColor.copy(alpha = if (palette.isDark) 0.17f else 0.11f),
+                            ambientWashColor.copy(alpha = if (palette.isDark) 0.05f else 0.03f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .statusBarsPadding()
+                .imePadding()
+                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = bottomContentPadding),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         // Hero Header + Quick Theme Switcher Pill
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -687,10 +713,12 @@ fun TodayScreen(
                         label = "moodOrbIcon_${moodEntity.key}"
                     )
 
+                    val orbInteraction = remember { MutableInteractionSource() }
                     val itemModifier = (if (useScrollRow) Modifier.width(60.dp) else Modifier.weight(1f))
                         .scale(scale)
+                        .bouncyPressScale(orbInteraction, pressedScale = 0.94f)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable {
+                        .clickable(interactionSource = orbInteraction, indication = null) {
                             feedback.play(FeedbackEvent.TAP, view)
                             onSelectMoodEntity(moodEntity)
                         }
@@ -1444,7 +1472,9 @@ fun TodayScreen(
                                 state.audioMemoPath.isNotEmpty() -> "Re-record"
                                 else -> "Voice memo"
                             },
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = TabularNumerals
+                            ),
                             color = if (isRecordingAudio) recColor else palette.textPrimary,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
@@ -1491,7 +1521,9 @@ fun TodayScreen(
                             )
                             Text(
                                 text = "Recording · ${MediaFileUtils.formatDurationMs(recordingElapsedMs)}",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFeatureSettings = TabularNumerals
+                                ),
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1842,11 +1874,13 @@ fun TodayScreen(
         }
 
         // Save Moment Button
+        val saveInteraction = remember { MutableInteractionSource() }
         Button(
             onClick = {
                 onSave()
             },
             enabled = state.selectedMood != null,
+            interactionSource = saveInteraction,
             shape = RoundedCornerShape(24.dp),
             contentPadding = PaddingValues(vertical = 16.dp),
             colors = ButtonDefaults.buttonColors(
@@ -1855,7 +1889,9 @@ fun TodayScreen(
                 disabledContainerColor = palette.glassChipFill,
                 disabledContentColor = palette.textMuted
             ),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .bouncyPressScale(saveInteraction)
         ) {
             Icon(Icons.Rounded.RocketLaunch, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(8.dp))
@@ -1917,7 +1953,9 @@ fun TodayScreen(
                 GlassPillSurface(accentTint = accent) {
                     Text(
                         text = "${todayEntries.size} logged",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = TabularNumerals
+                        ),
                         color = accent,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
@@ -1934,6 +1972,7 @@ fun TodayScreen(
                     showDate = false
                 )
             }
+        }
         }
     }
 

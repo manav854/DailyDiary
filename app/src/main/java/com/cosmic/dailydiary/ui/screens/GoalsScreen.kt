@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -76,6 +77,7 @@ import com.cosmic.dailydiary.data.ActivityEntity
 import com.cosmic.dailydiary.data.GoalEntity
 import com.cosmic.dailydiary.data.GoalPeriod
 import com.cosmic.dailydiary.ui.GoalProgress
+import com.cosmic.dailydiary.ui.components.EmptyStateCard
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.theme.DestructiveRed
@@ -84,6 +86,7 @@ import com.cosmic.dailydiary.ui.theme.LocalAccentColor
 import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodAwfulCrimson
 import com.cosmic.dailydiary.ui.theme.MoodRadCoral
+import com.cosmic.dailydiary.ui.theme.TabularNumerals
 
 @Composable
 fun GoalsScreen(
@@ -178,7 +181,9 @@ fun GoalsScreen(
                 Text("COMPLETED", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
                 Text(
                     text = "$completedCount / ${activeGoals.size}",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFeatureSettings = TabularNumerals
+                    ),
                     color = accent
                 )
                 Text("active targets", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
@@ -194,7 +199,9 @@ fun GoalsScreen(
                 Text("BEST STREAK", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
                 Text(
                     text = bestStreak.toString(),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFeatureSettings = TabularNumerals
+                    ),
                     color = if (palette.isDark) MoodRadCoral else FlameTextLight
                 )
                 Text("periods in a row", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
@@ -202,29 +209,18 @@ fun GoalsScreen(
         }
 
         if (activeGoals.isEmpty()) {
-            GlassCard(contentPadding = 24.dp) {
-                Text(
-                    text = "Build gentle daily or weekly habits linked to your activities — like \"Exercise 4 days/week\" or \"Meditate daily\".",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = palette.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = { showCreateDialog = true },
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = palette.onAccent
-                    ),
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Create your first goal")
+            EmptyStateCard(
+                icon = Icons.Rounded.Flag,
+                title = "No active goals yet",
+                message = "Build gentle daily or weekly habits linked to your activities — like \"Exercise 4 days/week\" or \"Meditate daily\".",
+                tint = accent,
+                actionLabel = "Create your first goal",
+                actionIcon = Icons.Rounded.Add,
+                onAction = {
+                    feedback.play(FeedbackEvent.TAP, view)
+                    showCreateDialog = true
                 }
-            }
+            )
         } else {
             activeGoals.forEach { progress ->
                 GoalCard(
@@ -365,7 +361,9 @@ private fun GoalCard(
                 }
                 Text(
                     text = "${progress.completedCount}/$target",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = TabularNumerals
+                    ),
                     color = palette.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
@@ -404,7 +402,9 @@ private fun GoalCard(
                         )
                         Text(
                             text = "${progress.currentStreak}$unitLabel streak",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = TabularNumerals
+                            ),
                             color = if (palette.isDark) MoodRadCoral else FlameTextLight,
                             fontWeight = FontWeight.Bold
                         )

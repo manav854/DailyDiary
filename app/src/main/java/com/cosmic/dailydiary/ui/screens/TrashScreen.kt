@@ -57,6 +57,7 @@ import com.cosmic.dailydiary.data.MoodEntity
 import com.cosmic.dailydiary.data.MoodIconCatalog
 import com.cosmic.dailydiary.data.TrashUtils
 import com.cosmic.dailydiary.ui.DiaryViewModel
+import com.cosmic.dailydiary.ui.components.EmptyStateCard
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.LocalPhotoThumbnail
@@ -166,39 +167,12 @@ fun TrashScreen(
 
         if (trashedEntries.isEmpty()) {
             item {
-                GlassCard(shape = RoundedCornerShape(26.dp), contentPadding = 24.dp) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = if (palette.isDark) 0.16f else 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                        Text(
-                            text = "Trash Bin is empty",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Deleted entries stay here for 30 days along with their photos and voice memos so you can recover them anytime.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textSecondary
-                        )
-                    }
-                }
+                EmptyStateCard(
+                    icon = Icons.Rounded.DeleteOutline,
+                    title = "Trash Bin is empty",
+                    message = "Deleted entries stay here for 30 days along with their photos and voice memos so you can recover them anytime.",
+                    tint = accent
+                )
             }
         } else {
             items(trashedEntries, key = { it.id }) { entry ->

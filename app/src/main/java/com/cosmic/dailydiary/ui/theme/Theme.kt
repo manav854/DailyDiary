@@ -63,6 +63,9 @@ val TextPrimary = Color(0xFFFFFFFF)
 val TextSecondary = Color(0xFFB5B5C6)
 val TextMuted = Color(0xFF9494AA)
 
+/** OpenType tabular numerals so changing digits in timers, counters, and grids never jitter. */
+const val TabularNumerals = "tnum"
+
 /**
  * High-contrast mood foreground color for text and icons placed directly on theme surfaces.
  * Keeps vibrant Kurzgesagt hues in dark themes and deepens them to WCAG AA in light themes.

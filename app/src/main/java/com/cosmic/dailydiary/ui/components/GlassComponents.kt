@@ -5,6 +5,7 @@ import com.cosmic.dailydiary.ui.feedback.FeedbackEvent
 import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -20,13 +21,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +40,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +51,8 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -78,6 +86,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -227,8 +236,125 @@ fun GlassAmbientBackground(
 }
 
 /**
+ * Reusable GPU-only spring press-scale modifier (~0.97f on press, snappy release).
+ * Runs inside `graphicsLayer` with zero relayout for smooth 120Hz/144Hz response.
+ */
+@Composable
+fun Modifier.bouncyPressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.97f
+): Modifier {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "pressScale"
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Shared polished empty state card with soft circular icon badge, supportive copy,
+ * and an optional primary action button.
+ */
+@Composable
+fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    tint: Color = LocalAccentColor.current,
+    actionLabel: String? = null,
+    actionIcon: ImageVector? = null,
+    onAction: (() -> Unit)? = null,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalDiaryPalette.current
+    GlassCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(if (compact) 22.dp else 26.dp),
+        contentPadding = if (compact) 18.dp else 24.dp
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 11.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 46.dp else 60.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = if (palette.isDark) 0.16f else 0.12f))
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                tint.copy(alpha = if (palette.isDark) 0.45f else 0.35f),
+                                tint.copy(alpha = 0.10f)
+                            )
+                        ),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(if (compact) 22.dp else 28.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center
+            )
+            if (actionLabel != null && onAction != null) {
+                val btnInteraction = remember { MutableInteractionSource() }
+                Spacer(modifier = Modifier.height(2.dp))
+                Button(
+                    onClick = onAction,
+                    interactionSource = btnInteraction,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tint,
+                        contentColor = palette.onAccent
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+                    modifier = Modifier.bouncyPressScale(btnInteraction)
+                ) {
+                    if (actionIcon != null) {
+                        Icon(
+                            imageVector = actionIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(actionLabel, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/**
  * Apple Frosted Glass Bento Card (24dp–28dp rounded corners, translucent glass fill,
- * and crisp 1dp light-catching gradient specular border).
+ * and delicate 1dp vertical specular gradient border tuned for dark and light themes).
  */
 @Composable
 fun GlassCard(
@@ -236,6 +362,7 @@ fun GlassCard(
     shape: Shape = RoundedCornerShape(26.dp),
     accentTint: Color? = null,
     contentPadding: Dp = 18.dp,
+    animateSize: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalDiaryPalette.current
@@ -260,13 +387,23 @@ fun GlassCard(
     }
 
     val borderBrush = remember(palette, accentTint) {
-        val midTint = accentTint?.copy(alpha = if (palette.isDark) 0.36f else 0.34f)
-            ?: palette.glassBorderTop.copy(alpha = if (palette.isDark) 0.16f else 0.5f)
-        Brush.linearGradient(
+        val topEdge = if (palette.isDark) {
+            palette.glassBorderTop.copy(alpha = 0.36f)
+        } else {
+            Color.White.copy(alpha = 0.94f)
+        }
+        val midEdge = accentTint?.copy(alpha = if (palette.isDark) 0.24f else 0.22f)
+            ?: palette.glassBorderTop.copy(alpha = if (palette.isDark) 0.14f else 0.42f)
+        val bottomEdge = if (palette.isDark) {
+            palette.glassBorderBottom.copy(alpha = 0.08f)
+        } else {
+            palette.borderSubtle.copy(alpha = 0.16f)
+        }
+        Brush.verticalGradient(
             colors = listOf(
-                palette.glassBorderTop,
-                midTint,
-                palette.glassBorderBottom
+                topEdge,
+                midEdge,
+                bottomEdge
             )
         )
     }
@@ -274,6 +411,18 @@ fun GlassCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (animateSize) {
+                    Modifier.animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .clip(shape)
             .background(fillBrush)
             .border(width = 1.dp, brush = borderBrush, shape = shape)
@@ -296,34 +445,51 @@ fun GlassPillSurface(
 ) {
     val palette = LocalDiaryPalette.current
     val bgBrush = if (accentTint != null) {
-        Brush.linearGradient(
+        Brush.verticalGradient(
             listOf(
                 accentTint.copy(alpha = if (palette.isDark) 0.24f else 0.16f),
                 accentTint.copy(alpha = if (palette.isDark) 0.12f else 0.09f)
             )
         )
     } else {
-        Brush.linearGradient(
+        Brush.verticalGradient(
             listOf(
                 palette.glassFillTop,
                 palette.glassFillBottom
             )
         )
     }
-    val borderBrush = Brush.linearGradient(
+    val borderBrush = Brush.verticalGradient(
         listOf(
-            palette.glassBorderTop.copy(alpha = if (accentTint != null) 0.55f else 0.75f),
-            (accentTint ?: palette.glassBorderBottom).copy(alpha = 0.35f)
+            palette.glassBorderTop.copy(alpha = if (accentTint != null) 0.48f else 0.70f),
+            (accentTint ?: palette.glassBorderBottom).copy(alpha = if (palette.isDark) 0.14f else 0.20f)
         )
     )
-    val clickModifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier.bouncyPressScale(interactionSource, pressedScale = 0.96f)
+                } else {
+                    Modifier
+                }
+            )
             .clip(shape)
             .background(bgBrush)
             .border(width = 1.dp, brush = borderBrush, shape = shape)
-            .then(clickModifier),
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center,
         content = content
     )
@@ -408,9 +574,17 @@ fun StreakFlamePill(
     } else {
         Brush.linearGradient(listOf(palette.glassChipFill, palette.glassChipFill))
     }
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
+            .then(
+                if (onClick != null) {
+                    Modifier.bouncyPressScale(interactionSource, pressedScale = 0.96f)
+                } else {
+                    Modifier
+                }
+            )
             .clip(RoundedCornerShape(50))
             .background(bgBrush)
             .border(
@@ -418,7 +592,17 @@ fun StreakFlamePill(
                 color = if (streakDays > 0) flameColor.copy(alpha = 0.45f) else palette.borderSubtle,
                 shape = RoundedCornerShape(50)
             )
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 11.dp, vertical = 5.dp)
     ) {
         Row(
@@ -433,7 +617,9 @@ fun StreakFlamePill(
             )
             Text(
                 text = if (streakDays == 1) "1 day streak" else "$streakDays day streak",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = com.cosmic.dailydiary.ui.theme.TabularNumerals
+                ),
                 color = if (streakDays > 0) flameColor else palette.textSecondary,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

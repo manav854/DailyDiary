@@ -339,7 +339,9 @@ fun AudioMemoPlayerCard(
                         }
                         Text(
                             text = "${MediaFileUtils.formatDurationMs(displayedPosition)} / ${MediaFileUtils.formatDurationMs(totalDurationMs)}",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = com.cosmic.dailydiary.ui.theme.TabularNumerals
+                            ),
                             color = palette.textSecondary,
                             maxLines = 1
                         )

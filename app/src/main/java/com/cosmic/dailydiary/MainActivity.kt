@@ -12,10 +12,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.Icons
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -468,7 +473,11 @@ private fun CosmicDiaryRoot(
                     )
                 }
                 composable(DiaryTab.STATS.route) {
-                    StatsScreen(stats = stats, bottomContentPadding = bottomContentPadding)
+                    StatsScreen(
+                        stats = stats,
+                        onStartWriting = { DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY) },
+                        bottomContentPadding = bottomContentPadding
+                    )
                 }
                 composable(DiaryTab.SETTINGS.route) {
                     SettingsScreen(
@@ -542,6 +551,32 @@ private fun CosmicDiaryRoot(
                         bottomContentPadding = navBarBottomPadding + 28.dp
                     )
                 }
+            }
+
+            // Subtle non-interactive gradient scrim so scrolling cards glide smoothly under the floating dock
+            AnimatedVisibility(
+                visible = !isImeVisible && DiaryNavLogic.baseRoute(currentRoute) != DiaryNavLogic.TRASH_ROUTE,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(5f)
+            ) {
+                val scrimBase = MaterialTheme.colorScheme.background
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(navBarBottomPadding + 104.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    scrimBase.copy(alpha = 0.45f),
+                                    scrimBase.copy(alpha = 0.88f)
+                                )
+                            )
+                        )
+                )
             }
 
             AnimatedVisibility(

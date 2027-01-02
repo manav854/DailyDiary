@@ -3,6 +3,15 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.13.0] - 2027-01-02
+
+### Improvements
+- **Subtle Glass Lighting & Specular Borders**: Upgraded frosted-glass Bento cards and pill surfaces with delicate `1.dp` vertical gradient borders (brighter top edge fading softly toward the bottom) tuned for both dark and light themes.
+- **Ambient Mood Wash (Today Screen)**: Added a soft, low-opacity top background glow on the Today screen that smoothly crossfades to match the selected mood color (or theme accent when none is selected) without hurting contrast.
+- **Tactile Micro-Animations & Tabular Numerals**: Added GPU-accelerated spring press-scale feedback (`~0.97f`) across mood orbs, Bento pills, and primary action buttons, smooth `animateContentSize` transitions on collapsible Bento cards, and tabular numerals (`tnum`) on live voice-memo timers, audio scrub timestamps, streak counters, goal/stats numbers, and calendar day cells.
+- **Floating Bottom Bar Fade Scrim**: Added a subtle non-interactive vertical gradient fade behind the floating bottom navigation pill so scrolling cards glide underneath smoothly without cutting off abruptly or intercepting touches.
+- **Polished Empty States**: Unified empty states across Calendar (empty day and zero search/filter results with a quick **Clear filters** button), Trash Bin, Goals, and Stats (plus Mood Trend chart) with theme-tinted circular icon badges, concise copy, and primary actions.
+
 ## [v1.12.0] - 2027-01-02
 
 ### New Features

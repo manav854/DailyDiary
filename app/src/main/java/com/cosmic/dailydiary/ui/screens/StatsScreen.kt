@@ -33,8 +33,10 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
@@ -68,6 +70,7 @@ import com.cosmic.dailydiary.ui.ActivityCorrelation
 import com.cosmic.dailydiary.ui.MilestoneBadge
 import com.cosmic.dailydiary.ui.StatsUiState
 import com.cosmic.dailydiary.ui.TrendPoint
+import com.cosmic.dailydiary.ui.components.EmptyStateCard
 import com.cosmic.dailydiary.ui.components.GlassCard
 import com.cosmic.dailydiary.ui.components.GlassPillSurface
 import com.cosmic.dailydiary.ui.components.rememberCurrentDate
@@ -77,6 +80,7 @@ import com.cosmic.dailydiary.ui.theme.LocalDiaryPalette
 import com.cosmic.dailydiary.ui.theme.MoodOnColor
 import com.cosmic.dailydiary.ui.theme.MoodRadCoral
 import com.cosmic.dailydiary.ui.theme.MoodRadGold
+import com.cosmic.dailydiary.ui.theme.TabularNumerals
 import com.cosmic.dailydiary.ui.theme.readableColor
 import java.time.LocalDate
 import java.time.YearMonth
@@ -88,6 +92,7 @@ import java.util.Locale
 @Composable
 fun StatsScreen(
     stats: StatsUiState,
+    onStartWriting: (() -> Unit)? = null,
     bottomContentPadding: Dp = 116.dp,
     modifier: Modifier = Modifier
 ) {
@@ -125,6 +130,18 @@ fun StatsScreen(
             Text("Cosmic Stats", style = MaterialTheme.typography.displaySmall, color = palette.textPrimary)
         }
 
+        if (stats.totalEntries == 0) {
+            EmptyStateCard(
+                icon = Icons.Rounded.Insights,
+                title = "Your insights will bloom here",
+                message = "Log your first mood, note, or activity to unlock streak tracking, mood trends, and habit correlations.",
+                tint = accent,
+                actionLabel = if (onStartWriting != null) "Write your first entry" else null,
+                actionIcon = if (onStartWriting != null) Icons.Rounded.EditNote else null,
+                onAction = onStartWriting
+            )
+        }
+
         // Asymmetric Bento KPI Row
         Row(
             modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
@@ -145,9 +162,17 @@ fun StatsScreen(
                 ) {
                     Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = MoodOnColor, modifier = Modifier.size(22.dp))
                 }
-                Text("${stats.currentStreak}d", style = MaterialTheme.typography.displaySmall, color = streakTextColor)
+                Text(
+                    text = "${stats.currentStreak}d",
+                    style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = TabularNumerals),
+                    color = streakTextColor
+                )
                 Text("Current Streak", style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
-                Text("Best: ${stats.longestStreak} days", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                Text(
+                    text = "Best: ${stats.longestStreak} days",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TabularNumerals),
+                    color = palette.textMuted
+                )
             }
 
             val avgMoodEnum = if (stats.totalEntries > 0 && stats.averageMood.isFinite()) {
@@ -175,7 +200,7 @@ fun StatsScreen(
                     text = if (stats.totalEntries > 0 && stats.averageMood.isFinite()) {
                         String.format(Locale.getDefault(), "%.1f", stats.averageMood)
                     } else "—",
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = TabularNumerals),
                     color = avgTextColor
                 )
                 Text(
@@ -184,7 +209,11 @@ fun StatsScreen(
                     color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text("${stats.totalEntries} entries · ${stats.totalDaysLogged} days", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                Text(
+                    text = "${stats.totalEntries} entries · ${stats.totalDaysLogged} days",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = TabularNumerals),
+                    color = palette.textMuted
+                )
             }
         }
 
@@ -625,7 +654,14 @@ private fun MilestoneTile(
                         .background(accent.copy(alpha = 0.7f))
                 )
             }
-            Text("${badge.current}/${badge.target}", fontSize = 9.sp, color = palette.textMuted)
+            Text(
+                text = "${badge.current}/${badge.target}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 9.sp,
+                    fontFeatureSettings = TabularNumerals
+                ),
+                color = palette.textMuted
+            )
         } else {
             Text("Unlocked", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.statusGreen)
         }
@@ -640,15 +676,36 @@ private fun MoodTrendLineChart(
     val palette = LocalDiaryPalette.current
     val finitePoints = remember(points) { points.filter { it.averageMood.isFinite() } }
     if (finitePoints.isEmpty()) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(palette.glassChipFill),
-            contentAlignment = Alignment.Center
+                .height(148.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.glassChipFill)
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
         ) {
-            Text("Log a few days to reveal your mood curve!", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = if (palette.isDark) 0.16f else 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = "Log a few days to reveal your mood curve",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center
+            )
         }
         return
     }
