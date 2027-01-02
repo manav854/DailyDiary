@@ -3,6 +3,12 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.11.3] - 2027-01-02
+
+### Fixes
+- **Fixed Month Calendar Color & Contrast Across All Themes**: Removed the buggy `palette.glassChipFill.copy(alpha = 0.92f / 0.95f / 0.45f / 0.55f)` overrides on the Entries screen calendar (which overwrote `Color.White @ 10%` to solid bright white in dark themes and `CreamEspresso @ 6%` to near-black in light themes, plus harsh opaque grey empty tiles).
+- **Theme-Aware Frosted Calendar Cell States**: Added `resolveCalendarDayCellStyle(...)` using `MaterialTheme.colorScheme` tokens (`primary`, `surfaceVariant`, `outlineVariant`, `onSurface`) with clear hierarchy for selected days (`primary @ 24%/18%` + `1.5.dp` `primary` border), Today ring (`1.25.dp` `primary`), days with entries (`primary @ 16%/12%` + subtle `outlineVariant` border + bold `onSurface`), empty days (soft translucent `surfaceVariant`), and muted borderless future days.
+
 ## [v1.11.2] - 2027-01-02
 
 ### Fixes

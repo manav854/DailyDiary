@@ -245,6 +245,7 @@ fun CalendarScreen(
                 val daysInMonth = displayedMonth.lengthOfMonth()
                 val rows = (leadingEmpty + daysInMonth + 6) / 7
 
+                val colorScheme = MaterialTheme.colorScheme
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (row in 0 until rows) {
                         Row(
@@ -259,6 +260,18 @@ fun CalendarScreen(
                                     val dayEntries = entriesByDate[date.toString()].orEmpty()
                                     val isToday = date == today
                                     val isSelected = date == selectedDate
+                                    val isFuture = date.isAfter(today)
+                                    val cellStyle = resolveCalendarDayCellStyle(
+                                        isDark = palette.isDark,
+                                        primary = colorScheme.primary,
+                                        surfaceVariant = colorScheme.surfaceVariant,
+                                        onSurface = colorScheme.onSurface,
+                                        outlineVariant = colorScheme.outlineVariant,
+                                        isSelected = isSelected,
+                                        isToday = isToday,
+                                        hasEntries = dayEntries.isNotEmpty(),
+                                        isFuture = isFuture
+                                    )
                                     val dotColors = dayEntries
                                         .take(3)
                                         .map { entry ->
@@ -266,30 +279,23 @@ fun CalendarScreen(
                                                 ?: entry.mood.color
                                         }
 
+                                    val cellShape = RoundedCornerShape(13.dp)
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(13.dp))
-                                            .background(
-                                                when {
-                                                    isSelected -> accent.copy(alpha = if (palette.isDark) 0.24f else 0.16f)
-                                                    dayEntries.isNotEmpty() -> palette.glassChipFill.copy(alpha = if (palette.isDark) 0.92f else 0.95f)
-                                                    else -> palette.glassChipFill.copy(alpha = if (palette.isDark) 0.45f else 0.55f)
+                                            .clip(cellShape)
+                                            .background(cellStyle.backgroundColor)
+                                            .then(
+                                                if (cellStyle.borderWidth > 0.dp) {
+                                                    Modifier.border(
+                                                        width = cellStyle.borderWidth,
+                                                        color = cellStyle.borderColor,
+                                                        shape = cellShape
+                                                    )
+                                                } else {
+                                                    Modifier
                                                 }
-                                            )
-                                            .border(
-                                                width = when {
-                                                    isSelected -> 2.dp
-                                                    isToday -> 1.25.dp
-                                                    else -> 0.5.dp
-                                                },
-                                                color = when {
-                                                    isSelected -> accent
-                                                    isToday -> accent.copy(alpha = 0.7f)
-                                                    else -> palette.borderSubtle
-                                                },
-                                                shape = RoundedCornerShape(13.dp)
                                             )
                                             .clickable {
                                                 feedback.play(FeedbackEvent.TAP, view)
@@ -305,17 +311,8 @@ fun CalendarScreen(
                                                 text = dayNumber.toString(),
                                                 fontSize = 13.sp,
                                                 lineHeight = 15.sp,
-                                                fontWeight = if (isSelected || isToday || dayEntries.isNotEmpty()) {
-                                                    FontWeight.Bold
-                                                } else {
-                                                    FontWeight.Normal
-                                                },
-                                                color = when {
-                                                    isSelected -> accent
-                                                    isToday -> accent
-                                                    dayEntries.isNotEmpty() -> palette.textPrimary
-                                                    else -> palette.textSecondary
-                                                },
+                                                fontWeight = cellStyle.fontWeight,
+                                                color = cellStyle.textColor,
                                                 maxLines = 1
                                             )
                                             if (dotColors.isNotEmpty()) {
@@ -694,4 +691,67 @@ fun CalendarScreen(
         }
     }
 }
+
+internal data class CalendarDayCellStyle(
+    val backgroundColor: Color,
+    val borderWidth: Dp,
+    val borderColor: Color,
+    val textColor: Color,
+    val fontWeight: FontWeight
+)
+
+/**
+ * Resolves frosted-glass Month Calendar cell colors strictly from Material 3 colorScheme tokens
+ * so no state ever produces bright-white-on-white, dark-on-dark, or opaque flat-grey tiles.
+ */
+internal fun resolveCalendarDayCellStyle(
+    isDark: Boolean,
+    primary: Color,
+    surfaceVariant: Color,
+    onSurface: Color,
+    outlineVariant: Color,
+    isSelected: Boolean,
+    isToday: Boolean,
+    hasEntries: Boolean,
+    isFuture: Boolean
+): CalendarDayCellStyle {
+    val backgroundColor = when {
+        isSelected -> primary.copy(alpha = if (isDark) 0.24f else 0.18f)
+        hasEntries -> primary.copy(alpha = if (isDark) 0.16f else 0.12f)
+        isFuture -> surfaceVariant.copy(alpha = if (isDark) 0.10f else 0.16f)
+        else -> surfaceVariant.copy(alpha = if (isDark) 0.22f else 0.34f)
+    }
+    val borderWidth = when {
+        isSelected -> 1.5.dp
+        isToday -> 1.25.dp
+        hasEntries -> 0.75.dp
+        isFuture -> 0.dp
+        else -> 0.5.dp
+    }
+    val borderColor = when {
+        isSelected -> primary
+        isToday -> primary.copy(alpha = 0.75f)
+        hasEntries -> outlineVariant.copy(alpha = if (isDark) 0.35f else 0.45f)
+        isFuture -> Color.Transparent
+        else -> outlineVariant.copy(alpha = if (isDark) 0.22f else 0.28f)
+    }
+    val textColor = when {
+        isSelected || hasEntries || isToday -> onSurface
+        isFuture -> onSurface.copy(alpha = 0.35f)
+        else -> onSurface.copy(alpha = 0.78f)
+    }
+    val fontWeight = when {
+        isSelected || hasEntries || isToday -> FontWeight.Bold
+        isFuture -> FontWeight.Normal
+        else -> FontWeight.Medium
+    }
+    return CalendarDayCellStyle(
+        backgroundColor = backgroundColor,
+        borderWidth = borderWidth,
+        borderColor = borderColor,
+        textColor = textColor,
+        fontWeight = fontWeight
+    )
+}
+
 

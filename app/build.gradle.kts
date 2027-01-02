@@ -13,8 +13,8 @@ android {
         applicationId = "com.manav.dailydiary"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 21
-        versionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.11.2"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 22
+        versionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.11.3"
         // AGP 8.7.3 uses resourceConfigurations (replaced by androidResources.localeFilters in AGP 8.8+)
         resourceConfigurations += listOf("en")
 

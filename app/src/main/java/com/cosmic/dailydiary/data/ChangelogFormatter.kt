@@ -29,9 +29,8 @@ object ChangelogFormatter {
 
     const val CURRENT_VERSION_NOTES: String = """
 ### Fixes
-- **Reliable Edge Tab Taps (Today & Settings)**: Added system gesture exclusion and explicit top layering so Android's back gesture and screen transitions never swallow taps on **Today** or **Settings**.
-- **Full-Height Tab Buttons**: Every bottom navigation tab now spans the full `64.dp` pill height with the active pill highlight strictly behind the tap layer.
-- **Deadlock-Free Tab Switching**: Removed `saveState`/`restoreState` churn on flat top-level tabs and standardized all 5 routes (`today`, `entries`, `goals`, `stats`, `settings`).
+- **Month Calendar Contrast Across All Themes**: Fixed entry days showing bright white tiles in dark mode (or near-black tiles in Warm Cream) and replaced harsh flat-grey empty tiles with soft theme-matched frosted glass cells.
+- **Clear Date Hierarchy**: Selected days use an accent-tinted fill and crisp border, Today gets a subtle ring when unselected, days with entries stay bold and easy to read above mood dots, and future dates recede softly.
 """
 
     private val compareLineRegex = Regex(
