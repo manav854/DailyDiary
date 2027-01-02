@@ -5,13 +5,14 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 
 /**
  * Top-level destinations displayed in the floating bottom navigation bar.
+ * All 5 routes are clean, static, and argument-free.
  */
 enum class DiaryTab(
     val route: String,
     val label: String
 ) {
     TODAY("today", "Today"),
-    CALENDAR("calendar", "Entries"),
+    CALENDAR("entries", "Entries"),
     GOALS("goals", "Goals"),
     STATS("stats", "Stats"),
     SETTINGS("settings", "Settings")
@@ -24,8 +25,8 @@ sealed class TabNavigationAction {
 }
 
 /**
- * Navigation rules ensuring tapping "Today" from any tab (or parameterized route)
- * always pops directly back to the base Today destination instead of fighting restoreState.
+ * Deterministic navigation rules for flat top-level tabs.
+ * Avoids `saveState`/`restoreState` deadlocks and reads live [NavController] state at tap time.
  */
 object DiaryNavLogic {
     const val TRASH_ROUTE = "trash"
@@ -47,7 +48,7 @@ object DiaryNavLogic {
     /**
      * Computes the navigation action when moving from [currentRoute] to [targetTab].
      * Navigating to [DiaryTab.TODAY] from any other tab or parameterized route uses
-     * [TabNavigationAction.PopToToday] so Navigation Compose never stalls on saved state.
+     * [TabNavigationAction.PopToToday] so Navigation Compose always returns directly to Today.
      */
     fun resolveTabNavigation(currentRoute: String?, targetTab: DiaryTab): TabNavigationAction {
         val currentBase = baseRoute(currentRoute)
@@ -63,8 +64,8 @@ object DiaryNavLogic {
     }
 
     /**
-     * Executes bottom-bar navigation against the live [navController] destination rather than
-     * any Compose-captured route string (avoiding stale remembered lambda captures).
+     * Executes deterministic bottom-bar navigation against the live [navController] destination
+     * with no `saveState`/`restoreState` deadlock risk and no Compose-captured route strings.
      */
     fun performTabNavigation(navController: NavController, tab: DiaryTab) {
         val liveRoute = navController.currentDestination?.route
@@ -106,10 +107,11 @@ object DiaryNavLogic {
             is TabNavigationAction.NavigateToTab -> {
                 navController.navigate(action.route) {
                     popUpTo(navController.graph.findStartDestination().id) {
-                        saveState = true
+                        inclusive = false
+                        saveState = false
                     }
                     launchSingleTop = true
-                    restoreState = true
+                    restoreState = false
                 }
             }
         }

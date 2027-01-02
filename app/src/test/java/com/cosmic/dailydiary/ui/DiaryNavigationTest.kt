@@ -40,10 +40,14 @@ class DiaryNavigationTest {
 
     @Test
     fun resolveTabNavigation_handlesParameterizedRoutesAndActiveTabResolution() {
+        assertEquals(
+            listOf("today", "entries", "goals", "stats", "settings"),
+            DiaryTab.entries.map { it.route }
+        )
         assertEquals("today", DiaryNavLogic.baseRoute("today?date=2026-12-25"))
-        assertEquals("calendar", DiaryNavLogic.baseRoute("calendar?month=2026-12#top"))
+        assertEquals("entries", DiaryNavLogic.baseRoute("entries?month=2026-12#top"))
         assertEquals(DiaryTab.TODAY, DiaryNavLogic.resolveActiveTab("today?date=2026-12-25"))
-        assertEquals(DiaryTab.CALENDAR, DiaryNavLogic.resolveActiveTab("calendar"))
+        assertEquals(DiaryTab.CALENDAR, DiaryNavLogic.resolveActiveTab("entries"))
         assertEquals(DiaryTab.GOALS, DiaryNavLogic.resolveActiveTab("goals"))
         assertEquals(DiaryTab.STATS, DiaryNavLogic.resolveActiveTab("stats"))
         assertEquals(DiaryTab.SETTINGS, DiaryNavLogic.resolveActiveTab("settings"))
@@ -64,6 +68,10 @@ class DiaryNavigationTest {
         assertEquals(
             TabNavigationAction.NoOp,
             DiaryNavLogic.resolveTabNavigation(DiaryTab.SETTINGS.route, DiaryTab.SETTINGS)
+        )
+        assertEquals(
+            TabNavigationAction.NavigateToTab(DiaryTab.SETTINGS.route),
+            DiaryNavLogic.resolveTabNavigation(DiaryNavLogic.TRASH_ROUTE, DiaryTab.SETTINGS)
         )
     }
 
@@ -87,6 +95,7 @@ class DiaryNavigationTest {
                     navController.currentDestination?.route
                 )
                 assertEquals(tab, DiaryNavLogic.resolveActiveTab(navController.currentDestination?.route))
+                assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route, tab.route))
 
                 DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
                 assertEquals(
@@ -108,21 +117,39 @@ class DiaryNavigationTest {
         withFakeUri {
             val navController = createRealTestNavHostController()
 
-            // Today -> Entries -> Stats -> Today -> Entries -> Today
+            // Today -> Settings -> Today -> Settings -> Today (far-left <-> far-right edges)
+            repeat(3) {
+                DiaryNavLogic.performTabNavigation(navController, DiaryTab.SETTINGS)
+                assertEquals(DiaryTab.SETTINGS.route, navController.currentDestination?.route)
+                assertEquals(DiaryTab.SETTINGS, DiaryNavLogic.resolveActiveTab(navController.currentDestination?.route))
+                assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route, DiaryTab.SETTINGS.route))
+
+                DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
+                assertEquals(DiaryTab.TODAY.route, navController.currentDestination?.route)
+                assertEquals(DiaryTab.TODAY, DiaryNavLogic.resolveActiveTab(navController.currentDestination?.route))
+                assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route))
+            }
+
+            // Today -> Entries -> Stats -> Settings -> Today
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.CALENDAR)
             assertEquals(DiaryTab.CALENDAR.route, navController.currentDestination?.route)
+            assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route, DiaryTab.CALENDAR.route))
 
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.STATS)
             assertEquals(DiaryTab.STATS.route, navController.currentDestination?.route)
+            assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route, DiaryTab.STATS.route))
+
+            DiaryNavLogic.performTabNavigation(navController, DiaryTab.SETTINGS)
+            assertEquals(DiaryTab.SETTINGS.route, navController.currentDestination?.route)
+            assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route, DiaryTab.SETTINGS.route))
 
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
             assertEquals(DiaryTab.TODAY.route, navController.currentDestination?.route)
             assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route))
 
+            // Entries ("Write for this day") -> Today -> Settings -> Today
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.CALENDAR)
             assertEquals(DiaryTab.CALENDAR.route, navController.currentDestination?.route)
-
-            // Simulates Entries "Write for this day" -> Today -> Settings -> Today
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
             assertEquals(DiaryTab.TODAY.route, navController.currentDestination?.route)
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.SETTINGS)
@@ -131,12 +158,16 @@ class DiaryNavigationTest {
             assertEquals(DiaryTab.TODAY.route, navController.currentDestination?.route)
             assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route))
 
-            // Today -> Settings -> Trash -> Today (e.g., widget openTodayTrigger)
+            // Today -> Settings -> Trash -> Settings and Trash -> Today
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.SETTINGS)
             navController.navigate(DiaryNavLogic.TRASH_ROUTE)
             assertEquals(DiaryNavLogic.TRASH_ROUTE, navController.currentDestination?.route)
             assertEquals(DiaryTab.SETTINGS, DiaryNavLogic.resolveActiveTab(navController.currentDestination?.route))
+            DiaryNavLogic.performTabNavigation(navController, DiaryTab.SETTINGS)
+            assertEquals(DiaryTab.SETTINGS.route, navController.currentDestination?.route)
+            assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route, DiaryTab.SETTINGS.route))
 
+            navController.navigate(DiaryNavLogic.TRASH_ROUTE)
             DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
             assertEquals(DiaryTab.TODAY.route, navController.currentDestination?.route)
             assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route))
@@ -146,14 +177,19 @@ class DiaryNavigationTest {
             assertEquals(DiaryTab.TODAY.route, navController.currentDestination?.route)
             assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route))
 
-            // Repeated round-trips across all tabs
+            // Repeated round-trips across all 5 tabs
             repeat(2) {
-                DiaryNavLogic.performTabNavigation(navController, DiaryTab.CALENDAR)
-                DiaryNavLogic.performTabNavigation(navController, DiaryTab.GOALS)
-                DiaryNavLogic.performTabNavigation(navController, DiaryTab.STATS)
-                DiaryNavLogic.performTabNavigation(navController, DiaryTab.SETTINGS)
-                DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
-                assertEquals(DiaryTab.TODAY.route, navController.currentDestination?.route)
+                for (tab in listOf(
+                    DiaryTab.CALENDAR,
+                    DiaryTab.GOALS,
+                    DiaryTab.STATS,
+                    DiaryTab.SETTINGS,
+                    DiaryTab.TODAY
+                )) {
+                    DiaryNavLogic.performTabNavigation(navController, tab)
+                    assertEquals(tab.route, navController.currentDestination?.route)
+                    assertEquals(tab, DiaryNavLogic.resolveActiveTab(navController.currentDestination?.route))
+                }
                 assertBackStackMatches(navController, listOf(DiaryTab.TODAY.route))
             }
         }

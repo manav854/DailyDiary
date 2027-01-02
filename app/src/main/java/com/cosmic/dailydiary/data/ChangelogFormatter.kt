@@ -29,8 +29,9 @@ object ChangelogFormatter {
 
     const val CURRENT_VERSION_NOTES: String = """
 ### Fixes
-- **Fixed "Today" Tab Switching**: Tapping **Today** from Entries, Goals, Stats, Settings, or Trash now always reads the live navigation destination instead of a stale remembered route, so it returns immediately every time.
-- **Full-Pill Bottom Bar Taps**: Kept the full pill area of every bottom bar tab clickable without shrinking unselected buttons, and improved tab accessibility semantics.
+- **Reliable Edge Tab Taps (Today & Settings)**: Added system gesture exclusion and explicit top layering so Android's back gesture and screen transitions never swallow taps on **Today** or **Settings**.
+- **Full-Height Tab Buttons**: Every bottom navigation tab now spans the full `64.dp` pill height with the active pill highlight strictly behind the tap layer.
+- **Deadlock-Free Tab Switching**: Removed `saveState`/`restoreState` churn on flat top-level tabs and standardized all 5 routes (`today`, `entries`, `goals`, `stats`, `settings`).
 """
 
     private val compareLineRegex = Regex(

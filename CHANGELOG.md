@@ -3,6 +3,13 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.11.2] - 2027-01-02
+
+### Fixes
+- **System Edge-Gesture Exclusion for Bottom Tabs**: Added `Modifier.systemGestureExclusion()` on the floating pill in `GlassFloatingNavBar` with `20.dp` horizontal outer padding so Android's left/right system back gestures never intercept taps on **Today** (far-left) or **Settings** (far-right).
+- **Explicit Top Layering & Full-Height Touch Targets**: Set `Modifier.zIndex(10f)` on the floating bottom bar container (`Modifier.zIndex(0f)` on `NavHost`), gave the pill a fixed `64.dp` height where each tab spans `weight(1f).fillMaxHeight()` with `clickable` before inner padding/content, and moved the active-pill highlight strictly behind (`zIndex(0f)`) the label/icon content (`zIndex(1f)`).
+- **Stateless Deterministic Tab Switching**: Removed remaining `saveState = true` / `restoreState = true` usage on top-level tabs inside `DiaryNavLogic.performTabNavigation` and aligned all 5 tab routes to clean static names (`today`, `entries`, `goals`, `stats`, `settings`).
+
 ## [v1.11.1] - 2027-01-02
 
 ### Fixes

@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -328,7 +329,9 @@ private fun CosmicDiaryRoot(
             NavHost(
                 navController = navController,
                 startDestination = DiaryTab.TODAY.route,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(0f)
             ) {
                 composable(DiaryTab.TODAY.route) {
                     TodayScreen(
@@ -481,7 +484,9 @@ private fun CosmicDiaryRoot(
                 visible = !isImeVisible && DiaryNavLogic.baseRoute(currentRoute) != DiaryNavLogic.TRASH_ROUTE,
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(10f)
             ) {
                 GlassFloatingNavBar(
                     items = navItems,

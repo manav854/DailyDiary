@@ -27,12 +27,15 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -473,12 +477,14 @@ fun GlassFloatingNavBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(64.dp)
+                .systemGestureExclusion()
                 .shadow(
                     elevation = if (palette.isDark) 20.dp else 14.dp,
                     shape = pillShape,
@@ -495,7 +501,7 @@ fun GlassFloatingNavBar(
                     )
                 )
                 .border(1.dp, borderBrush, pillShape)
-                .padding(horizontal = 8.dp, vertical = 7.dp),
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -526,8 +532,8 @@ fun GlassFloatingNavBar(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(pillBg)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
                             .semantics { this.selected = selected }
                             .clickable(
                                 interactionSource = interactionSource,
@@ -536,12 +542,23 @@ fun GlassFloatingNavBar(
                             ) {
                                 feedback.play(FeedbackEvent.TAP, view)
                                 currentOnSelect(item.route)
-                            }
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
+                        // Active pill background sits strictly behind the clickable content
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .zIndex(0f)
+                                .padding(vertical = 5.dp, horizontal = 2.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(pillBg)
+                        )
                         Column(
-                            modifier = Modifier.scale(scale),
+                            modifier = Modifier
+                                .zIndex(1f)
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .scale(scale),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
