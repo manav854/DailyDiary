@@ -1,7 +1,7 @@
 package com.cosmic.dailydiary.widget
 
 import android.content.Context
-import android.content.Intent
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -10,7 +10,6 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
-import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
@@ -30,6 +29,7 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -39,13 +39,13 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import com.cosmic.dailydiary.MainActivity
-import com.cosmic.dailydiary.R
 import com.cosmic.dailydiary.data.BackupManager
+import com.cosmic.dailydiary.data.DiaryDao
 import com.cosmic.dailydiary.data.DiaryDatabase
 import com.cosmic.dailydiary.data.DiaryEntry
 import com.cosmic.dailydiary.data.Mood
 import com.cosmic.dailydiary.data.PreferencesManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -53,13 +53,100 @@ import java.time.LocalDate
 object DailyDiaryWidgetContract {
     const val EXTRA_OPEN_TODAY_ENTRY = "extra_open_today_entry"
     val MOOD_LEVEL_KEY = ActionParameters.Key<Int>("mood_level")
+    val MOOD_KEY_PARAM = ActionParameters.Key<String>("mood_key")
+}
+
+private fun safeLogWarn(tag: String, message: String, error: Throwable? = null) {
+    runCatching {
+        if (error != null) Log.w(tag, message, error) else Log.w(tag, message)
+    }
+}
+
+private fun safeLogError(tag: String, message: String, error: Throwable? = null) {
+    runCatching {
+        if (error != null) Log.e(tag, message, error) else Log.e(tag, message)
+    }
 }
 
 object DailyDiaryWidgetUpdater {
+    private const val TAG = "DailyDiaryWidgetUpdater"
+
     suspend fun updateAll(context: Context) {
-        runCatching {
-            DailyDiaryWidget().updateAll(context.applicationContext)
+        val appContext = context.applicationContext
+        val widgets: List<GlanceAppWidget> = listOf(
+            DailyDiaryWidget(),
+            QuickCaptureWidget(),
+            StreakMoodWidget(),
+            MiniCalendarWidget()
+        )
+        widgets.forEach { widget ->
+            runCatching {
+                widget.updateAll(appContext)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                safeLogWarn(TAG, "Failed updating ${widget::class.java.simpleName}", err)
+            }
         }
+    }
+}
+
+/**
+ * Pure-dependency helper invoked by [QuickMoodLogAction] (and unit tests) so quick mood logging
+ * always resolves active custom moods, updates all widgets immediately after Room insert,
+ * and never aborts the widget refresh if optional local auto-backup fails.
+ */
+internal suspend fun logQuickMood(
+    dao: DiaryDao,
+    moodKey: String?,
+    fallbackLevel: Int?,
+    dateKey: String = LocalDate.now().toString(),
+    nowMs: Long = System.currentTimeMillis(),
+    onWidgetsRefresh: suspend () -> Unit,
+    onBackup: suspend (Long) -> Unit = {}
+): Result<DiaryEntry> {
+    return try {
+        val moods = runCatching { dao.getAllMoodsOnce() }.getOrDefault(emptyList())
+        val normalizedKey = moodKey?.trim().orEmpty()
+        val matchedEntity = if (normalizedKey.isNotEmpty()) {
+            moods.firstOrNull { !it.isArchived && it.key.equals(normalizedKey, ignoreCase = true) }
+        } else {
+            null
+        } ?: fallbackLevel?.let { lvl ->
+            moods.firstOrNull { !it.isArchived && it.level == lvl.coerceIn(1, 5) }
+        }
+
+        val resolvedLevel = matchedEntity?.level?.coerceIn(1, 5)
+            ?: fallbackLevel?.coerceIn(1, 5)
+            ?: return Result.failure(IllegalArgumentException("Missing mood identifier"))
+        val resolvedKey = matchedEntity?.key?.takeIf { it.isNotBlank() }
+            ?: normalizedKey.takeIf { it.isNotBlank() }
+            ?: Mood.fromLevel(resolvedLevel).name
+
+        val entry = DiaryEntry(
+            date = dateKey,
+            moodLevel = resolvedLevel,
+            activitiesCsv = "",
+            prompt = "Quick Check-in",
+            note = "",
+            createdAt = nowMs,
+            customMoodKey = resolvedKey,
+            templateId = "",
+            tagsCsv = ""
+        )
+        dao.upsertEntry(entry)
+        // Refresh all placed widgets immediately so today's logged mood highlights without delay
+        onWidgetsRefresh()
+        // Run optional local backup cleanly after the UI refresh
+        runCatching { onBackup(nowMs) }.onFailure { err ->
+            if (err is CancellationException) throw err
+            safeLogWarn("QuickMoodLogAction", "Silent local backup after quick mood failed", err)
+        }
+        Result.success(entry)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        safeLogError("QuickMoodLogAction", "Failed to save quick mood check-in", e)
+        Result.failure(e)
     }
 }
 
@@ -73,152 +160,112 @@ class QuickMoodLogAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        val level = parameters[DailyDiaryWidgetContract.MOOD_LEVEL_KEY] ?: return
-        val mood = Mood.fromLevel(level.coerceIn(1, 5))
-        val appContext = context.applicationContext
-
-        withContext(Dispatchers.IO) {
-            val db = DiaryDatabase.getInstance(appContext)
-            val dao = db.diaryDao()
-            val prefs = PreferencesManager(appContext)
-            val now = System.currentTimeMillis()
-            val entry = DiaryEntry(
-                date = LocalDate.now().toString(),
-                moodLevel = mood.level,
-                activitiesCsv = "",
-                prompt = "Quick Check-in",
-                note = "",
-                createdAt = now,
-                customMoodKey = mood.name,
-                templateId = "",
-                tagsCsv = ""
-            )
-            dao.upsertEntry(entry)
-            if (prefs.autoBackupEnabled) {
-                runCatching {
-                    val allEntries = dao.getAllEntriesIncludingTrashOnce()
-                    val activeCount = allEntries.count { !it.isTrashed }
-                    BackupManager.saveLocalAutoBackup(
-                        context = appContext,
-                        entries = allEntries,
-                        activities = dao.getAllActivitiesOnce(),
-                        timestamp = now,
-                        moods = dao.getAllMoodsOnce(),
-                        goals = dao.getAllGoalsOnce(),
-                        reminders = dao.getAllRemindersOnce()
-                    )
-                    prefs.lastBackupTimestamp = now
-                    prefs.lastBackupEntryCount = activeCount
-                }
-            }
+        val moodKey = parameters[DailyDiaryWidgetContract.MOOD_KEY_PARAM]
+        val level = parameters[DailyDiaryWidgetContract.MOOD_LEVEL_KEY]
+        if (moodKey.isNullOrBlank() && level == null) {
+            safeLogWarn("QuickMoodLogAction", "Ignoring quick mood tap with no mood parameters")
+            return
         }
-        DailyDiaryWidgetUpdater.updateAll(appContext)
+        val appContext = context.applicationContext
+        withContext(Dispatchers.IO) {
+            val dao = DiaryDatabase.getInstance(appContext).diaryDao()
+            val prefs = PreferencesManager(appContext)
+            logQuickMood(
+                dao = dao,
+                moodKey = moodKey,
+                fallbackLevel = level,
+                onWidgetsRefresh = { DailyDiaryWidgetUpdater.updateAll(appContext) },
+                onBackup = { timestamp ->
+                    if (prefs.autoBackupEnabled) {
+                        val allEntries = dao.getAllEntriesIncludingTrashOnce()
+                        val activeCount = allEntries.count { !it.isTrashed }
+                        BackupManager.saveLocalAutoBackup(
+                            context = appContext,
+                            entries = allEntries,
+                            activities = dao.getAllActivitiesOnce(),
+                            timestamp = timestamp,
+                            moods = dao.getAllMoodsOnce(),
+                            goals = dao.getAllGoalsOnce(),
+                            reminders = dao.getAllRemindersOnce()
+                        )
+                        prefs.lastBackupTimestamp = timestamp
+                        prefs.lastBackupEntryCount = activeCount
+                    }
+                }
+            )
+        }
     }
 }
 
 /**
- * Resizable, privacy-safe frosted-glass Bento home screen widget built with Jetpack Glance.
- * Shows only date, streak, today's entry count, latest mood state, and quick mood check-in
- * actions — never private diary text, prompts, tags, or photos.
+ * Widget 1: Quick Mood Bar (4x1 default, resizable up to 4x2).
+ * Uses the user's active custom moods/colors for zero-friction background Room logging
+ * without requiring App Lock unlock, plus a quick Write button.
  */
 class DailyDiaryWidget : GlanceAppWidget() {
 
     companion object {
-        private val COMPACT_SIZE = DpSize(180.dp, 80.dp)
-        private val MEDIUM_SIZE = DpSize(250.dp, 118.dp)
-        private val LARGE_SIZE = DpSize(250.dp, 185.dp)
+        private val COMPACT_BAR_SIZE = DpSize(180.dp, 56.dp)
+        private val MEDIUM_SIZE = DpSize(250.dp, 112.dp)
+        private val LARGE_SIZE = DpSize(250.dp, 178.dp)
     }
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(COMPACT_SIZE, MEDIUM_SIZE, LARGE_SIZE)
+        setOf(COMPACT_BAR_SIZE, MEDIUM_SIZE, LARGE_SIZE)
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appContext = context.applicationContext
         val state = withContext(Dispatchers.IO) {
-            val prefs = PreferencesManager(appContext)
-            val entries = runCatching {
-                DiaryDatabase.getInstance(appContext).diaryDao().getAllEntriesOnce()
-            }.getOrDefault(emptyList())
-            val appLockOn = (prefs.pinEnabled && prefs.hasPin()) || prefs.biometricEnabled
+            val snapshot = WidgetRuntime.loadSnapshot(appContext)
             WidgetStateMapper.buildState(
-                entries = entries,
+                entries = snapshot.entries,
                 today = LocalDate.now(),
-                isAppLockEnabled = appLockOn,
-                themeStyle = prefs.themeStyle
+                isAppLockEnabled = snapshot.isAppLockEnabled,
+                themeStyle = snapshot.prefs.themeStyle,
+                moods = snapshot.moods,
+                widgetThemeMode = snapshot.prefs.widgetThemeMode,
+                appThemeMode = snapshot.prefs.themeMode,
+                isSystemDark = snapshot.isSystemDark,
+                sdkInt = snapshot.sdkInt
             )
         }
 
-        val openEntryIntent = Intent(appContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY, true)
-        }
+        val quickWriteIntent = WidgetRuntime.buildLaunchIntent(
+            context = appContext,
+            action = QuickCaptureMode.WRITE.action
+        )
+        val openTodayIntent = WidgetRuntime.buildLaunchIntent(
+            context = appContext,
+            action = WidgetStateMapper.ACTION_OPEN_TODAY,
+            openTodayExtra = true
+        )
 
         provideContent {
             GlanceTheme {
-                DailyDiaryWidgetContent(state = state, openEntryIntent = openEntryIntent)
+                QuickMoodBarContent(
+                    state = state,
+                    quickWriteIntent = quickWriteIntent,
+                    openTodayIntent = openTodayIntent
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DailyDiaryWidgetContent(
+private fun QuickMoodBarContent(
     state: WidgetUiState,
-    openEntryIntent: Intent
+    quickWriteIntent: android.content.Intent,
+    openTodayIntent: android.content.Intent
 ) {
     val size = LocalSize.current
-    val isCompact = size.height < 110.dp
-    val isLarge = size.height >= 175.dp
+    val isBar = size.height < 105.dp
+    val isLarge = size.height >= 170.dp
+    val colors = rememberWidgetPalette(state.themeVariant)
 
-    val isCream = state.themeVariant == WidgetThemeVariant.WARM_CREAM
-    val isDynamic = state.themeVariant == WidgetThemeVariant.MATERIAL_YOU
-
-    val rootBg = when (state.themeVariant) {
-        WidgetThemeVariant.WARM_CREAM -> GlanceModifier.background(ImageProvider(R.drawable.widget_glass_cream))
-        WidgetThemeVariant.AMOLED_DARK -> GlanceModifier.background(ImageProvider(R.drawable.widget_glass_dark))
-        WidgetThemeVariant.MATERIAL_YOU -> GlanceModifier.background(GlanceTheme.colors.widgetBackground)
-            .cornerRadius(26.dp)
-    }
-    val tileBg = when (state.themeVariant) {
-        WidgetThemeVariant.WARM_CREAM -> GlanceModifier.background(ImageProvider(R.drawable.widget_tile_cream))
-        WidgetThemeVariant.AMOLED_DARK -> GlanceModifier.background(ImageProvider(R.drawable.widget_tile_dark))
-        WidgetThemeVariant.MATERIAL_YOU -> GlanceModifier.background(GlanceTheme.colors.secondaryContainer)
-            .cornerRadius(18.dp)
-    }
-    val ctaBg = when (state.themeVariant) {
-        WidgetThemeVariant.WARM_CREAM -> GlanceModifier.background(ImageProvider(R.drawable.widget_cta_cream))
-        WidgetThemeVariant.AMOLED_DARK -> GlanceModifier.background(ImageProvider(R.drawable.widget_cta_dark))
-        WidgetThemeVariant.MATERIAL_YOU -> GlanceModifier.background(GlanceTheme.colors.primary)
-            .cornerRadius(999.dp)
-    }
-
-    val textPrimary: ColorProvider = when {
-        isDynamic -> GlanceTheme.colors.onSurface
-        isCream -> ColorProvider(Color(0xFF231F20))
-        else -> ColorProvider(Color(0xFFFFFFFF))
-    }
-    val textSecondary: ColorProvider = when {
-        isDynamic -> GlanceTheme.colors.onSurfaceVariant
-        isCream -> ColorProvider(Color(0xFF5C5552))
-        else -> ColorProvider(Color(0xFFB8B8CC))
-    }
-    val accentText: ColorProvider = when {
-        isDynamic -> GlanceTheme.colors.primary
-        isCream -> ColorProvider(Color(0xFFB05433))
-        else -> ColorProvider(Color(0xFFFFD166))
-    }
-    val ctaText: ColorProvider = when {
-        isDynamic -> GlanceTheme.colors.onPrimary
-        isCream -> ColorProvider(Color(0xFFFFFDF8))
-        else -> ColorProvider(Color(0xFF121218))
-    }
-
-    val latestEmoji = state.latestMoodLevel?.let { lvl ->
-        WidgetStateMapper.quickMoodOptions.firstOrNull { it.level == lvl }?.emoji
-    } ?: "🪐"
     val moodStatusText = if (state.latestMoodLabel != null) {
-        "$latestEmoji ${state.latestMoodLabel}"
+        "${state.latestMoodEmoji ?: "🪐"} ${state.latestMoodLabel}"
     } else {
         "No check-in yet"
     }
@@ -226,43 +273,60 @@ private fun DailyDiaryWidgetContent(
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .then(rootBg)
-            .padding(if (isCompact) 12.dp else 14.dp)
+            .then(colors.rootBg)
+            .padding(horizontal = 10.dp, vertical = if (isBar) 8.dp else 12.dp)
     ) {
         when {
-            isCompact -> {
+            isBar -> {
                 Row(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .clickable(actionStartActivity(openEntryIntent)),
+                    modifier = GlanceModifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = GlanceModifier.defaultWeight()) {
-                        Text(
-                            text = state.displayDate.uppercase(),
-                            style = TextStyle(color = accentText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        )
-                        Spacer(modifier = GlanceModifier.height(2.dp))
-                        Text(
-                            text = moodStatusText,
-                            style = TextStyle(color = textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = "🔥 ${state.currentStreak}d streak",
-                            style = TextStyle(color = textSecondary, fontSize = 11.sp)
-                        )
+                    state.moodOptions.forEachIndexed { idx, option ->
+                        if (idx > 0) Spacer(modifier = GlanceModifier.width(4.dp))
+                        val isSelected = isMoodOptionSelected(state, option)
+                        val moodBg = if (isSelected) {
+                            GlanceModifier
+                                .defaultWeight()
+                                .fillMaxHeight()
+                                .background(ColorProvider(Color(option.colorHex).copy(alpha = 0.45f)))
+                                .cornerRadius(14.dp)
+                        } else {
+                            GlanceModifier
+                                .defaultWeight()
+                                .fillMaxHeight()
+                                .then(colors.tileBg)
+                        }
+                        Box(
+                            modifier = moodBg
+                                .clickable(
+                                    actionRunCallback<QuickMoodLogAction>(
+                                        actionParametersOf(
+                                            DailyDiaryWidgetContract.MOOD_KEY_PARAM to option.key,
+                                            DailyDiaryWidgetContract.MOOD_LEVEL_KEY to option.level
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = option.emoji,
+                                style = TextStyle(fontSize = 18.sp)
+                            )
+                        }
                     }
-                    Spacer(modifier = GlanceModifier.width(8.dp))
+                    Spacer(modifier = GlanceModifier.width(5.dp))
                     Box(
                         modifier = GlanceModifier
-                            .then(ctaBg)
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .clickable(actionStartActivity(openEntryIntent)),
+                            .width(42.dp)
+                            .fillMaxHeight()
+                            .then(colors.ctaBg)
+                            .clickable(actionStartActivity(quickWriteIntent)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (state.isAppLockEnabled) "Unlock & Write" else "Write",
-                            style = TextStyle(color = ctaText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            text = "✏️",
+                            style = TextStyle(color = colors.ctaText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         )
                     }
                 }
@@ -273,219 +337,187 @@ private fun DailyDiaryWidgetContent(
                     Row(
                         modifier = GlanceModifier
                             .fillMaxWidth()
-                            .clickable(actionStartActivity(openEntryIntent)),
+                            .clickable(actionStartActivity(openTodayIntent)),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = GlanceModifier.defaultWeight()) {
                             Text(
                                 text = "DAILYDIARY · ${state.displayDate.uppercase()}",
-                                style = TextStyle(color = accentText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.accentText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             )
                             Text(
                                 text = if (state.latestMoodLabel != null) "Today feels ${state.latestMoodLabel}" else "Quick Check-in",
-                                style = TextStyle(color = textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             )
                         }
                         if (state.isAppLockEnabled) {
                             Box(
                                 modifier = GlanceModifier
-                                    .then(tileBg)
+                                    .then(colors.tileBg)
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = "🔒 Private",
-                                    style = TextStyle(color = textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                    style = TextStyle(color = colors.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = GlanceModifier.height(10.dp))
+                    Spacer(modifier = GlanceModifier.height(9.dp))
 
-                    // Asymmetric Bento status strip
                     Row(modifier = GlanceModifier.fillMaxWidth()) {
                         Column(
                             modifier = GlanceModifier
                                 .defaultWeight()
-                                .then(tileBg)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .clickable(actionStartActivity(openEntryIntent))
+                                .then(colors.tileBg)
+                                .clickable(actionStartActivity(openTodayIntent))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 text = "TODAY'S MOOD",
-                                style = TextStyle(color = textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             )
-                            Spacer(modifier = GlanceModifier.height(2.dp))
                             Text(
                                 text = moodStatusText,
-                                style = TextStyle(color = textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             )
                         }
                         Spacer(modifier = GlanceModifier.width(8.dp))
                         Column(
                             modifier = GlanceModifier
-                                .then(tileBg)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .clickable(actionStartActivity(openEntryIntent)),
+                                .then(colors.tileBg)
+                                .clickable(actionStartActivity(openTodayIntent))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
                                 text = "STREAK",
-                                style = TextStyle(color = textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             )
-                            Spacer(modifier = GlanceModifier.height(2.dp))
                             Text(
                                 text = "🔥 ${state.currentStreak}d",
-                                style = TextStyle(color = accentText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.accentText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             )
                         }
                     }
 
-                    Spacer(modifier = GlanceModifier.height(10.dp))
-
-                    Text(
-                        text = "ONE-TAP MOOD LOG",
-                        style = TextStyle(color = textSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    )
-                    Spacer(modifier = GlanceModifier.height(5.dp))
-
-                    Row(modifier = GlanceModifier.fillMaxWidth()) {
-                        WidgetStateMapper.quickMoodOptions.forEachIndexed { idx, option ->
-                            if (idx > 0) Spacer(modifier = GlanceModifier.width(5.dp))
-                            val isSelected = state.latestMoodLevel == option.level
-                            val moodTileMod = if (isSelected) {
-                                GlanceModifier
-                                    .defaultWeight()
-                                    .background(ColorProvider(Mood.fromLevel(option.level).color.copy(alpha = 0.42f)))
-                                    .cornerRadius(14.dp)
-                            } else {
-                                GlanceModifier
-                                    .defaultWeight()
-                                    .then(tileBg)
-                            }
-                            Column(
-                                modifier = moodTileMod
-                                    .padding(vertical = 7.dp)
-                                    .clickable(
-                                        actionRunCallback<QuickMoodLogAction>(
-                                            actionParametersOf(DailyDiaryWidgetContract.MOOD_LEVEL_KEY to option.level)
-                                        )
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(text = option.emoji, style = TextStyle(fontSize = 17.sp))
-                                Text(
-                                    text = option.label,
-                                    style = TextStyle(
-                                        color = textPrimary,
-                                        fontSize = 9.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                )
-                            }
-                        }
-                    }
-
+                    Spacer(modifier = GlanceModifier.height(9.dp))
+                    QuickMoodOptionsRow(state = state, colors = colors, emojiSize = 17, verticalPadding = 7)
                     Spacer(modifier = GlanceModifier.defaultWeight())
 
-                    Row(
-                        modifier = GlanceModifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .then(colors.ctaBg)
+                            .clickable(actionStartActivity(quickWriteIntent))
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = GlanceModifier
-                                .defaultWeight()
-                                .then(ctaBg)
-                                .padding(vertical = 9.dp)
-                                .clickable(actionStartActivity(openEntryIntent)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (state.isAppLockEnabled) {
-                                    "🔒 Unlock & Write Today's Entry"
-                                } else {
-                                    "✏️ Open Today's Entry (${state.todayEntryCount})"
-                                },
-                                style = TextStyle(color = ctaText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            )
-                        }
+                        Text(
+                            text = if (state.isAppLockEnabled) {
+                                "✏️ Quick Write (Private)"
+                            } else {
+                                "✏️ Quick Write (${state.todayEntryCount} today)"
+                            },
+                            style = TextStyle(color = colors.ctaText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        )
                     }
                 }
             }
 
             else -> {
-                // Medium (default 4×2) Bento layout
                 Column(modifier = GlanceModifier.fillMaxSize()) {
                     Row(
                         modifier = GlanceModifier
                             .fillMaxWidth()
-                            .clickable(actionStartActivity(openEntryIntent)),
+                            .clickable(actionStartActivity(openTodayIntent)),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = GlanceModifier.defaultWeight()) {
                             Text(
                                 text = state.displayDate.uppercase(),
-                                style = TextStyle(color = accentText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.accentText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             )
                             Text(
                                 text = "$moodStatusText  ·  🔥 ${state.currentStreak}d",
-                                style = TextStyle(color = textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                style = TextStyle(color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             )
                         }
                         Box(
                             modifier = GlanceModifier
-                                .then(ctaBg)
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                                .clickable(actionStartActivity(openEntryIntent)),
+                                .then(colors.ctaBg)
+                                .clickable(actionStartActivity(quickWriteIntent))
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (state.isAppLockEnabled) "🔒 Write" else "✏️ Write",
-                                style = TextStyle(color = ctaText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                text = "✏️ Write",
+                                style = TextStyle(color = colors.ctaText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             )
                         }
                     }
 
                     Spacer(modifier = GlanceModifier.height(8.dp))
-
-                    Row(modifier = GlanceModifier.fillMaxWidth()) {
-                        WidgetStateMapper.quickMoodOptions.forEachIndexed { idx, option ->
-                            if (idx > 0) Spacer(modifier = GlanceModifier.width(5.dp))
-                            val isSelected = state.latestMoodLevel == option.level
-                            val moodTileMod = if (isSelected) {
-                                GlanceModifier
-                                    .defaultWeight()
-                                    .background(ColorProvider(Mood.fromLevel(option.level).color.copy(alpha = 0.42f)))
-                                    .cornerRadius(14.dp)
-                            } else {
-                                GlanceModifier
-                                    .defaultWeight()
-                                    .then(tileBg)
-                            }
-                            Column(
-                                modifier = moodTileMod
-                                    .padding(vertical = 6.dp)
-                                    .clickable(
-                                        actionRunCallback<QuickMoodLogAction>(
-                                            actionParametersOf(DailyDiaryWidgetContract.MOOD_LEVEL_KEY to option.level)
-                                        )
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(text = option.emoji, style = TextStyle(fontSize = 16.sp))
-                                Text(
-                                    text = option.label,
-                                    style = TextStyle(
-                                        color = textPrimary,
-                                        fontSize = 9.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                )
-                            }
-                        }
-                    }
+                    QuickMoodOptionsRow(state = state, colors = colors, emojiSize = 16, verticalPadding = 6)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun QuickMoodOptionsRow(
+    state: WidgetUiState,
+    colors: WidgetPalette,
+    emojiSize: Int,
+    verticalPadding: Int
+) {
+    Row(modifier = GlanceModifier.fillMaxWidth()) {
+        state.moodOptions.forEachIndexed { idx, option ->
+            if (idx > 0) Spacer(modifier = GlanceModifier.width(5.dp))
+            val isSelected = isMoodOptionSelected(state, option)
+            val moodTileMod = if (isSelected) {
+                GlanceModifier
+                    .defaultWeight()
+                    .background(ColorProvider(Color(option.colorHex).copy(alpha = 0.42f)))
+                    .cornerRadius(14.dp)
+            } else {
+                GlanceModifier
+                    .defaultWeight()
+                    .then(colors.tileBg)
+            }
+            Column(
+                modifier = moodTileMod
+                    .clickable(
+                        actionRunCallback<QuickMoodLogAction>(
+                            actionParametersOf(
+                                DailyDiaryWidgetContract.MOOD_KEY_PARAM to option.key,
+                                DailyDiaryWidgetContract.MOOD_LEVEL_KEY to option.level
+                            )
+                        )
+                    )
+                    .padding(vertical = verticalPadding.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(text = option.emoji, style = TextStyle(fontSize = emojiSize.sp))
+                Text(
+                    text = option.label.take(8),
+                    style = TextStyle(
+                        color = colors.textPrimary,
+                        fontSize = 9.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun isMoodOptionSelected(state: WidgetUiState, option: WidgetMoodOption): Boolean =
+    if (!state.latestMoodKey.isNullOrBlank()) {
+        state.latestMoodKey.equals(option.key, ignoreCase = true)
+    } else {
+        state.latestMoodLevel == option.level
+    }

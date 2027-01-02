@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Cosmic Diary</string>
-    <string name="widget_description">Quick mood check-in &amp; shortcut to today\'s entry — private diary text is never shown.</string>
+    <string name="widget_description">Quick Mood Bar — one-tap check-in using your active custom moods without opening the app.</string>
+    <string name="widget_quick_capture_description">Quick Capture Dock — one-tap Write, Dictate, Voice Memo, or Camera shortcut (works privately while locked).</string>
+    <string name="widget_streak_strip_description">Streak &amp; 7-Day Mood Strip — your current streak and Mon–Sun mood dots without private diary text.</string>
+    <string name="widget_mini_calendar_description">Month Mini-Calendar — compact current-month mood grid; tap to open Entries.</string>
 </resources>

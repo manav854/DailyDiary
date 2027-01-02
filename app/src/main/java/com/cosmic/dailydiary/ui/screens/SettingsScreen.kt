@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -154,6 +155,7 @@ import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.ReminderEntity
 import com.cosmic.dailydiary.data.StagedExternalImport
 import com.cosmic.dailydiary.data.ThemeMode
+import com.cosmic.dailydiary.data.WidgetThemeMode
 import com.cosmic.dailydiary.data.UpdateCheckResult
 import com.cosmic.dailydiary.data.UpdateChecker
 import com.cosmic.dailydiary.data.UpdateInfo
@@ -232,6 +234,7 @@ fun SettingsScreen(
     smartReminderMinute: Int = 0,
     themeStyle: AppThemeStyle,
     themeMode: ThemeMode,
+    widgetThemeMode: WidgetThemeMode = WidgetThemeMode.MATCH_APP,
     biometricEnabled: Boolean,
     screenPrivacyEnabled: Boolean = false,
     hapticsEnabled: Boolean = true,
@@ -240,6 +243,7 @@ fun SettingsScreen(
     backupStatus: BackupStatus,
     onThemeStyleChange: (AppThemeStyle) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onWidgetThemeModeChange: (WidgetThemeMode) -> Unit = {},
     onBiometricChange: (Boolean) -> Unit,
     onScreenPrivacyChange: (Boolean) -> Unit = {},
     onHapticsChange: (Boolean) -> Unit = {},
@@ -720,6 +724,144 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // 1a. Home Screen Widgets & Widget Theme
+        GlassCard(shape = RoundedCornerShape(26.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Widgets,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text("Home Screen Widgets", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                        Text(
+                            text = "4 privacy-safe Bento widgets · instant refresh",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        "WIDGET THEME"
+                    } else {
+                        "WIDGET THEME (ANDROID 12+ NEEDED FOR WALLPAPER COLORS)"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textMuted
+                )
+                WidgetThemeMode.entries.forEach { mode ->
+                    val selected = widgetThemeMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selected) accent.copy(alpha = if (palette.isDark) 0.18f else 0.12f) else palette.glassChipFill)
+                            .border(
+                                if (selected) 1.5.dp else 1.dp,
+                                if (selected) accent else palette.borderSubtle,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .clickable {
+                                feedback.play(FeedbackEvent.TAP, view)
+                                onWidgetThemeModeChange(mode)
+                                banner = SettingsBanner("Widget theme set to ${mode.label}")
+                            }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (mode == WidgetThemeMode.MATERIAL_YOU) Icons.Rounded.AutoAwesome else Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = if (selected) accent else palette.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                            )
+                            Text(
+                                text = mode.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = "Selected",
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = palette.glassChipFill,
+                border = BorderStroke(0.75.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Included widgets (add from your launcher):",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textMuted
+                    )
+                    Text(
+                        text = "• Quick Mood Bar (4×1) · Quick Capture Dock (4×1 / 2×1)\n• Streak & 7-Day Moods (4×1) · Month Mini-Calendar (2×2 / 4×2)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    feedback.play(FeedbackEvent.TAP, view)
+                    onRefreshWidget()
+                    banner = SettingsBanner("All home screen widgets refreshed")
+                },
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, palette.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Sync, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Refresh All Widgets", color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
 

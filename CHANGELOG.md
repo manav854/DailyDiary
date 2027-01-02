@@ -3,6 +3,21 @@
 All notable user-facing changes to **DailyDiary** are documented in this file.
 Each release section is automatically extracted by `.github/workflows/release.yml` when publishing a GitHub Release.
 
+## [v1.12.0] - 2027-01-02
+
+### New Features
+- **Complete 4-Widget Suite (Jetpack Glance)**:
+  - **Quick Mood Bar (4×1, resizable to 4×2)**: Upgraded existing widget using your active custom moods & colors for instant background logging without opening the app, highlighting today's logged mood alongside a quick Write shortcut.
+  - **Quick Capture Dock (4×1, resizable to 2×1)**: One-tap shortcuts straight into **Write**, **Dictate**, **Voice Memo**, or **Camera Photo**.
+  - **Streak & 7-Day Mood Strip (4×1)**: Shows your current writing streak plus Mon–Sun color-coded mood dots with zero private diary text exposed.
+  - **Month Mini-Calendar (2×2 / 4×2)**: Compact current-month mood-dot grid; tapping opens the Entries tab.
+- **Widget Theme Setting**: Choose **Match App Theme** (default) or **Material You (Wallpaper)** (Android 12+, with automatic fallback on older versions) in Settings; switching immediately refreshes all active widgets.
+- **Zero-Friction Write-Only Quick Capture (App Lock Safe)**: Tapping any Quick Capture shortcut while App Lock is enabled opens a dedicated **blank** Write-Only composer (no unlock required) that never loads existing entries, photos, audio, timeline, search, settings, or bottom navigation. Tapping **Open Full App** immediately triggers the PIN/Biometric lock gate, and opening the app normally or via Streak/Calendar widgets remains locked.
+
+### Fixes
+- **Fixed Quick Mood Widget Logging (`ActionCallback`)**: Hardened ProGuard/R8 keep rules for all Glance widgets, receivers, `ActionCallback` implementations, and `ActionParameters` keys; moved custom-mood resolution and error handling into `logQuickMood(...)` on `Dispatchers.IO`; refreshed all 4 widgets immediately after Room insert before running optional local backup.
+- **Automatic Live Widget Refreshes**: All placed widgets now refresh whenever entries are saved/edited/trashed/restored/expired, custom moods are created/edited/archived/deleted/reset, app theme mode changes, or the widget theme changes.
+
 ## [v1.11.3] - 2027-01-02
 
 ### Fixes

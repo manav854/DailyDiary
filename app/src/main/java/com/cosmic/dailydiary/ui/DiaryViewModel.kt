@@ -41,8 +41,10 @@ import com.cosmic.dailydiary.data.TagUtils
 import com.cosmic.dailydiary.data.ThemeMode
 import com.cosmic.dailydiary.data.TrashCleanupHelper
 import com.cosmic.dailydiary.data.WritingTemplate
+import com.cosmic.dailydiary.data.WidgetThemeMode
 import com.cosmic.dailydiary.notifications.ReminderScheduler
 import com.cosmic.dailydiary.notifications.SmartReminderScheduler
+import com.cosmic.dailydiary.ui.screens.QuickCaptureDraft
 import com.cosmic.dailydiary.widget.DailyDiaryWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -193,6 +195,9 @@ class DiaryViewModel(
 
     private val _themeMode = MutableStateFlow(preferences.themeMode)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _widgetThemeMode = MutableStateFlow(preferences.widgetThemeMode)
+    val widgetThemeMode: StateFlow<WidgetThemeMode> = _widgetThemeMode.asStateFlow()
 
     private val _biometricEnabled = MutableStateFlow(preferences.biometricEnabled)
     val biometricEnabled: StateFlow<Boolean> = _biometricEnabled.asStateFlow()
@@ -409,6 +414,7 @@ class DiaryViewModel(
         preferences.resetGeneralSettings()
         _themeStyle.value = preferences.themeStyle
         _themeMode.value = preferences.themeMode
+        _widgetThemeMode.value = preferences.widgetThemeMode
         _screenPrivacyEnabled.value = preferences.screenPrivacyEnabled
         _hapticsEnabled.value = preferences.hapticsEnabled
         _soundEffectsEnabled.value = preferences.soundEffectsEnabled
@@ -440,6 +446,13 @@ class DiaryViewModel(
     fun setThemeMode(mode: ThemeMode) {
         preferences.themeMode = mode
         _themeMode.value = mode
+        refreshWidget()
+    }
+
+    fun setWidgetThemeMode(mode: WidgetThemeMode) {
+        preferences.widgetThemeMode = mode
+        _widgetThemeMode.value = mode
+        refreshWidget()
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
@@ -837,6 +850,48 @@ class DiaryViewModel(
         }
     }
 
+    /**
+     * Strictly insert-only save for Quick Capture (including locked Write-Only mode).
+     * Never reads existing entries and never mutates the full app's composer draft.
+     */
+    suspend fun saveQuickCaptureEntry(draft: QuickCaptureDraft): Result<Long> = withContext(ioDispatcher) {
+        try {
+            val safeMoodLevel = draft.selectedMoodLevel.coerceIn(1, 5)
+            val safeMoodKey = draft.selectedMoodKey.trim().ifBlank { Mood.fromLevel(safeMoodLevel).name }
+            val trimmedNote = draft.note.trim()
+            val mergedTagsCsv = TagUtils.formatTagsCsv(TagUtils.mergeTags(emptySet(), trimmedNote))
+            val safePhotoCsv = MediaFileUtils.formatCsvFileNames(draft.attachedPhotos)
+            val safeAudioPath = MediaFileUtils.sanitizeFileName(draft.audioMemoPath) ?: ""
+            val safeAudioDuration = if (safeAudioPath.isEmpty()) 0L else draft.audioDurationMs.coerceAtLeast(0L)
+            val now = System.currentTimeMillis()
+            val entry = DiaryEntry(
+                id = 0L,
+                date = draft.date.toString(),
+                moodLevel = safeMoodLevel,
+                activitiesCsv = "",
+                prompt = "Quick Capture",
+                note = trimmedNote,
+                createdAt = now,
+                photoPathsCsv = safePhotoCsv,
+                customMoodKey = safeMoodKey,
+                templateId = "",
+                tagsCsv = mergedTagsCsv,
+                audioMemoPath = safeAudioPath,
+                audioDurationMs = safeAudioDuration
+            )
+            val id = dao.upsertEntry(entry)
+            refreshWidget()
+            if (preferences.autoBackupEnabled) {
+                triggerSilentAutoBackup()
+            }
+            Result.success(id)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     fun startEditing(entry: DiaryEntry) {
         val parsedDate = runCatching { LocalDate.parse(entry.date.trim()) }.getOrDefault(LocalDate.now())
         _composer.value = ComposerState(
@@ -949,6 +1004,7 @@ class DiaryViewModel(
         )
         if (purged > 0) {
             triggerSilentAutoBackup()
+            refreshWidget()
         }
         return purged
     }
@@ -997,6 +1053,7 @@ class DiaryViewModel(
                 )
             )
             triggerSilentAutoBackup()
+            refreshWidget()
         }
     }
 
@@ -1008,6 +1065,7 @@ class DiaryViewModel(
             }
             dao.upsertMood(moodEntity.copy(isArchived = archived))
             triggerSilentAutoBackup()
+            refreshWidget()
         }
     }
 
@@ -1019,6 +1077,7 @@ class DiaryViewModel(
                 _composer.update { it.copy(selectedMood = null, selectedMoodKey = "") }
             }
             triggerSilentAutoBackup()
+            refreshWidget()
         }
     }
 

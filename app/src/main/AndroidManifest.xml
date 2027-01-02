@@ -66,13 +66,49 @@
         <receiver
             android:name=".widget.DailyDiaryWidgetReceiver"
             android:exported="true"
-            android:label="DailyDiary Bento">
+            android:label="Quick Mood Bar">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/daily_diary_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.QuickCaptureWidgetReceiver"
+            android:exported="true"
+            android:label="Quick Capture Dock">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_capture_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.StreakMoodWidgetReceiver"
+            android:exported="true"
+            android:label="Streak &amp; 7-Day Moods">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/streak_mood_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MiniCalendarWidgetReceiver"
+            android:exported="true"
+            android:label="Month Mini-Calendar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mini_calendar_widget_info" />
         </receiver>
     </application>
 

@@ -54,6 +54,7 @@ import com.cosmic.dailydiary.data.PreferencesManager
 import com.cosmic.dailydiary.data.UpdateCheckResult
 import com.cosmic.dailydiary.data.UpdateChecker
 import com.cosmic.dailydiary.data.UpdateInfo
+import com.cosmic.dailydiary.data.WidgetThemeMode
 import com.cosmic.dailydiary.security.BiometricHelper
 import com.cosmic.dailydiary.ui.DiaryNavLogic
 import com.cosmic.dailydiary.ui.DiaryTab
@@ -70,6 +71,7 @@ import com.cosmic.dailydiary.ui.feedback.LocalFeedbackManager
 import com.cosmic.dailydiary.ui.screens.CalendarScreen
 import com.cosmic.dailydiary.ui.screens.GoalsScreen
 import com.cosmic.dailydiary.ui.screens.PinLockScreen
+import com.cosmic.dailydiary.ui.screens.QuickCaptureScreen
 import com.cosmic.dailydiary.ui.screens.SettingsScreen
 import com.cosmic.dailydiary.ui.screens.StatsScreen
 import com.cosmic.dailydiary.ui.screens.TodayScreen
@@ -77,6 +79,9 @@ import com.cosmic.dailydiary.ui.screens.TrashScreen
 import com.cosmic.dailydiary.ui.theme.CosmicDiaryTheme
 import com.cosmic.dailydiary.ui.theme.LocalIsDarkTheme
 import com.cosmic.dailydiary.widget.DailyDiaryWidgetContract
+import com.cosmic.dailydiary.widget.QuickCaptureMode
+import com.cosmic.dailydiary.widget.WidgetLaunchDestination
+import com.cosmic.dailydiary.widget.WidgetStateMapper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -89,7 +94,38 @@ private fun DiaryTab.icon(): ImageVector = when (this) {
 }
 
 class MainActivity : FragmentActivity() {
-    private var openTodayTrigger by mutableIntStateOf(0)
+    private var pendingTabTrigger by mutableIntStateOf(0)
+    private var pendingTargetTab by mutableStateOf<DiaryTab?>(null)
+    private var activeQuickCaptureMode by mutableStateOf<QuickCaptureMode?>(null)
+    private var quickCaptureNonce by mutableIntStateOf(0)
+
+    private fun handleLaunchIntent(intent: Intent?, prefs: PreferencesManager) {
+        if (intent == null) return
+        val hasPin = prefs.pinEnabled && prefs.hasPin()
+        val isLocked = hasPin || prefs.biometricEnabled
+        val destination = WidgetStateMapper.resolveWidgetLaunch(
+            action = intent.action,
+            hasOpenTodayExtra = intent.getBooleanExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY, false),
+            isAppLocked = isLocked
+        )
+        when (destination) {
+            is WidgetLaunchDestination.QuickCapture -> {
+                activeQuickCaptureMode = destination.mode
+                quickCaptureNonce++
+            }
+            is WidgetLaunchDestination.OpenFullApp -> {
+                activeQuickCaptureMode = null
+                val tab = destination.targetTab
+                if (tab != null) {
+                    pendingTargetTab = tab
+                    pendingTabTrigger++
+                }
+            }
+        }
+        // Clear consumed action/extra so rotation does not re-trigger capture or tab jumps
+        intent.action = null
+        intent.removeExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY)
+    }
 
     private fun applyScreenPrivacy(enabled: Boolean) {
         if (enabled) {
@@ -108,9 +144,7 @@ class MainActivity : FragmentActivity() {
         val prefs = app.preferences
         // Apply FLAG_SECURE immediately before first frame so Recent Apps never leaks content
         applyScreenPrivacy(prefs.screenPrivacyEnabled)
-        if (intent?.getBooleanExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY, false) == true) {
-            openTodayTrigger++
-        }
+        handleLaunchIntent(intent, prefs)
         enableEdgeToEdge()
         setContent {
             val vm: DiaryViewModel = viewModel(
@@ -120,6 +154,7 @@ class MainActivity : FragmentActivity() {
             val moods by vm.moods.collectAsState()
             val themeStyle by vm.themeStyle.collectAsState()
             val themeMode by vm.themeMode.collectAsState()
+            val widgetThemeMode by vm.widgetThemeMode.collectAsState()
             val biometricEnabled by vm.biometricEnabled.collectAsState()
             val screenPrivacyEnabled by vm.screenPrivacyEnabled.collectAsState()
             val hapticsEnabled by vm.hapticsEnabled.collectAsState()
@@ -146,8 +181,13 @@ class MainActivity : FragmentActivity() {
             val selectedMoodEntity = remember(composer.selectedMoodKey, moods) {
                 moods.firstOrNull { it.key == composer.selectedMoodKey }
             }
-            val moodAccent = selectedMoodEntity?.let { Color(it.colorHex) } ?: composer.selectedMood?.color
-            val moodSecondary = selectedMoodEntity?.let { Color(it.secondaryColorHex) } ?: composer.selectedMood?.secondaryColor
+            val captureModeActive = activeQuickCaptureMode != null
+            val moodAccent = if (captureModeActive) null else {
+                selectedMoodEntity?.let { Color(it.colorHex) } ?: composer.selectedMood?.color
+            }
+            val moodSecondary = if (captureModeActive) null else {
+                selectedMoodEntity?.let { Color(it.secondaryColorHex) } ?: composer.selectedMood?.secondaryColor
+            }
 
             CompositionLocalProvider(LocalFeedbackManager provides feedbackManager) {
                 CosmicDiaryTheme(
@@ -177,7 +217,7 @@ class MainActivity : FragmentActivity() {
                     var hasAutoCheckedUpdate by rememberSaveable { mutableStateOf(false) }
                     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
                     LaunchedEffect(Unit) {
-                        if (!hasAutoCheckedUpdate) {
+                        if (!hasAutoCheckedUpdate && activeQuickCaptureMode == null) {
                             hasAutoCheckedUpdate = true
                             val result = runCatching { UpdateChecker.checkForUpdates() }.getOrNull()
                             if (result is UpdateCheckResult.UpdateAvailable) {
@@ -201,10 +241,30 @@ class MainActivity : FragmentActivity() {
 
                     val hasPin = prefs.pinEnabled && prefs.hasPin()
                     val useBiometric = biometricEnabled && BiometricHelper.canAuthenticate(this@MainActivity)
+                    val isLockConfigured = hasPin || useBiometric
                     var isUnlocked by rememberSaveable {
-                        mutableStateOf(!(hasPin || useBiometric))
+                        mutableStateOf(!isLockConfigured)
                     }
-                    if (!isUnlocked) {
+
+                    val captureMode = activeQuickCaptureMode
+                    if (captureMode != null) {
+                        // Isolated blank Write-Only composer: never reads entries/composer/timeline
+                        QuickCaptureScreen(
+                            mode = captureMode,
+                            launchNonce = quickCaptureNonce,
+                            isLockedWriteOnly = !isUnlocked && isLockConfigured,
+                            moods = moods,
+                            onSave = { draft -> vm.saveQuickCaptureEntry(draft) },
+                            onOpenFullApp = {
+                                // Drops out of Write-Only mode -> shows PinLockScreen if locked
+                                activeQuickCaptureMode = null
+                            },
+                            onClose = {
+                                activeQuickCaptureMode = null
+                                finish()
+                            }
+                        )
+                    } else if (!isUnlocked) {
                         PinLockScreen(
                             hasPin = hasPin,
                             biometricEnabled = useBiometric,
@@ -231,7 +291,9 @@ class MainActivity : FragmentActivity() {
                         CosmicDiaryRoot(
                             viewModel = vm,
                             preferences = prefs,
-                            openTodayTrigger = openTodayTrigger
+                            widgetThemeMode = widgetThemeMode,
+                            pendingTab = pendingTargetTab,
+                            pendingTabTrigger = pendingTabTrigger
                         )
                         val activeUpdate = availableUpdate
                         if (activeUpdate != null) {
@@ -258,9 +320,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(DailyDiaryWidgetContract.EXTRA_OPEN_TODAY_ENTRY, false)) {
-            openTodayTrigger++
-        }
+        handleLaunchIntent(intent, (application as DailyDiaryApp).preferences)
     }
 }
 
@@ -268,7 +328,9 @@ class MainActivity : FragmentActivity() {
 private fun CosmicDiaryRoot(
     viewModel: DiaryViewModel,
     preferences: PreferencesManager,
-    openTodayTrigger: Int = 0
+    widgetThemeMode: WidgetThemeMode,
+    pendingTab: DiaryTab? = null,
+    pendingTabTrigger: Int = 0
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -308,9 +370,9 @@ private fun CosmicDiaryRoot(
         DiaryTab.entries.map { FloatingNavItem(it.route, it.label, it.icon()) }
     }
 
-    LaunchedEffect(openTodayTrigger) {
-        if (openTodayTrigger > 0) {
-            DiaryNavLogic.performTabNavigation(navController, DiaryTab.TODAY)
+    LaunchedEffect(pendingTabTrigger, pendingTab) {
+        if (pendingTabTrigger > 0 && pendingTab != null) {
+            DiaryNavLogic.performTabNavigation(navController, pendingTab)
         }
     }
 
@@ -420,6 +482,7 @@ private fun CosmicDiaryRoot(
                         smartReminderMinute = smartReminderMinute,
                         themeStyle = themeStyle,
                         themeMode = themeMode,
+                        widgetThemeMode = widgetThemeMode,
                         biometricEnabled = biometricEnabled,
                         screenPrivacyEnabled = screenPrivacyEnabled,
                         hapticsEnabled = hapticsEnabled,
@@ -428,6 +491,7 @@ private fun CosmicDiaryRoot(
                         backupStatus = backupStatus,
                         onThemeStyleChange = viewModel::setThemeStyle,
                         onThemeModeChange = viewModel::setThemeMode,
+                        onWidgetThemeModeChange = viewModel::setWidgetThemeMode,
                         onBiometricChange = viewModel::setBiometricEnabled,
                         onScreenPrivacyChange = viewModel::setScreenPrivacyEnabled,
                         onHapticsChange = viewModel::setHapticsEnabled,

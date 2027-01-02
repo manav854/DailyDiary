@@ -36,6 +36,16 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+enum class WidgetThemeMode(val label: String, val subtitle: String) {
+    MATCH_APP("Match App Theme", "Uses your active DailyDiary dark or light Bento colors"),
+    MATERIAL_YOU("Material You (Wallpaper)", "Adapts to your Android 12+ wallpaper colors");
+
+    companion object {
+        fun fromName(name: String?): WidgetThemeMode =
+            entries.firstOrNull { it.name.equals(name?.trim(), ignoreCase = true) } ?: MATCH_APP
+    }
+}
+
 class PreferencesManager(context: Context) {
 
     private val prefs: SharedPreferences =
@@ -48,6 +58,10 @@ class PreferencesManager(context: Context) {
     var themeMode: ThemeMode
         get() = ThemeMode.fromName(prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name))
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
+
+    var widgetThemeMode: WidgetThemeMode
+        get() = WidgetThemeMode.fromName(prefs.getString(KEY_WIDGET_THEME_MODE, WidgetThemeMode.MATCH_APP.name))
+        set(value) = prefs.edit().putString(KEY_WIDGET_THEME_MODE, value.name).apply()
 
     var autoBackupEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTO_BACKUP_ENABLED, true)
@@ -131,6 +145,7 @@ class PreferencesManager(context: Context) {
         prefs.edit()
             .putString(KEY_THEME_STYLE, AppThemeStyle.MATERIAL_YOU.name)
             .putString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+            .putString(KEY_WIDGET_THEME_MODE, WidgetThemeMode.MATCH_APP.name)
             .putBoolean(KEY_AUTO_BACKUP_ENABLED, true)
             .putBoolean(KEY_SCREEN_PRIVACY_ENABLED, false)
             .putBoolean(KEY_HAPTICS_ENABLED, true)
@@ -225,6 +240,7 @@ class PreferencesManager(context: Context) {
         private const val PREFS_NAME = "cosmic_diary_prefs"
         private const val KEY_THEME_STYLE = "theme_style"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_WIDGET_THEME_MODE = "widget_theme_mode"
         private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val KEY_LAST_BACKUP_TS = "last_backup_timestamp"
         private const val KEY_LAST_BACKUP_COUNT = "last_backup_entry_count"

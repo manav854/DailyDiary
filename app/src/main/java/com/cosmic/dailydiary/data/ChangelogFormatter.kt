@@ -28,9 +28,13 @@ object ChangelogFormatter {
     const val DEFAULT_FALLBACK_NOTES = "Bug fixes and improvements."
 
     const val CURRENT_VERSION_NOTES: String = """
+### New Features
+- **4-Widget Home Screen Suite**: Upgraded **Quick Mood Bar** (custom moods, background logging) plus new **Quick Capture Dock** (Write, Dictate, Voice, Camera), **Streak & 7-Day Mood Strip**, and **Month Mini-Calendar** widgets.
+- **Widget Theme Setting**: Switch between **Match App Theme** and **Material You (Wallpaper)** right in Settings with instant widget refresh.
+- **Locked Write-Only Quick Capture**: Capture a fresh note, dictation, voice memo, or camera photo straight from the widget even when App Lock is on—without exposing existing entries or unlocking the full app.
+
 ### Fixes
-- **Month Calendar Contrast Across All Themes**: Fixed entry days showing bright white tiles in dark mode (or near-black tiles in Warm Cream) and replaced harsh flat-grey empty tiles with soft theme-matched frosted glass cells.
-- **Clear Date Hierarchy**: Selected days use an accent-tinted fill and crisp border, Today gets a subtle ring when unselected, days with entries stay bold and easy to read above mood dots, and future dates recede softly.
+- **Fixed Quick Mood Widget**: Hardened Glance R8/ProGuard keep rules, added custom mood lookup and safe error handling, and refreshed all widgets immediately on every entry, mood, or theme change.
 """
 
     private val compareLineRegex = Regex(

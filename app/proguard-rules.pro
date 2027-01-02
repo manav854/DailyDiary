@@ -55,7 +55,19 @@
 -keep class com.cosmic.dailydiary.notifications.ReminderReceiver { *; }
 -keep class com.cosmic.dailydiary.notifications.BootReceiver { *; }
 
-# Keep Jetpack Glance widget components instantiated via reflection
--keep class com.cosmic.dailydiary.widget.DailyDiaryWidgetReceiver { *; }
--keep class com.cosmic.dailydiary.widget.DailyDiaryWidget { *; }
--keep class com.cosmic.dailydiary.widget.QuickMoodLogAction { *; }
+# Keep Jetpack Glance widget components, receivers, actions, and ActionParameters keys
+-keep class com.cosmic.dailydiary.widget.** { *; }
+-keep class androidx.glance.action.ActionParameters** { *; }
+-keep class androidx.glance.appwidget.action.ActionCallbackBroadcastReceiver { *; }
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+    *;
+}
+-keep class * extends androidx.glance.appwidget.GlanceAppWidget {
+    public <init>();
+    *;
+}
+-keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver {
+    public <init>();
+    *;
+}
